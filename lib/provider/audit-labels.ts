@@ -32,6 +32,32 @@ function expiry(value: unknown) {
   return date ? `until ${date}` : 'no end date'
 }
 
+const COMPANY_FIELD_LABELS: Record<string, string> = {
+  name: 'name',
+  legal_name: 'registered name',
+  business_type: 'business type',
+  industry: 'industry',
+  business_address: 'address',
+  main_phone: 'main phone',
+  fax: 'fax',
+  tin: 'TIN',
+  company_email: 'email',
+  website: 'website',
+  other_info: 'other information',
+  contact_name: 'primary contact',
+  contact_email: 'primary contact email',
+  contact_phone: 'primary contact phone',
+}
+
+function companyName(m: Record<string, unknown>) {
+  const name = text(m.name)
+  return name ? `"${name}"` : 'a tenant company'
+}
+
+function contactKind(value: unknown) {
+  return value === 'emergency' ? 'Emergency contact' : 'Authorized representative'
+}
+
 function licenseLabel(state: unknown) {
   const value = (state ?? {}) as { status?: unknown; expires_at?: unknown }
   return `${text(value.status) ?? 'unknown'} (${expiry(value.expires_at)})`
@@ -123,6 +149,26 @@ export function describeAuditEntry(entry: AuditLike): string {
       return 'Sign-off link sent to the tenant'
     case 'support.viewed':
       return 'Platform Admin opened the read-only support view'
+    case 'company.created':
+      return `Tenant company "${text(m.name) ?? ''}" added`
+    case 'company.updated': {
+      const changed = Array.isArray(m.changed)
+        ? m.changed.filter((field): field is string => typeof field === 'string').map((field) => COMPANY_FIELD_LABELS[field] ?? field.replace(/_/g, ' '))
+        : []
+      return `Company profile of ${companyName(m)} updated${changed.length ? `: ${changed.join(', ')}` : ''}`
+    }
+    case 'company.deactivated':
+      return `Tenant company ${companyName(m)} deactivated`
+    case 'company.reactivated':
+      return `Tenant company ${companyName(m)} reactivated`
+    case 'company.contact_added':
+      return `${contactKind(m.kind)} ${text(m.contact_name) ?? ''} added to ${companyName(m)}`
+    case 'company.contact_updated':
+      return `${contactKind(m.kind)} ${text(m.contact_name) ?? ''} of ${companyName(m)} updated`
+    case 'company.contact_removed':
+      return `${contactKind(m.kind)} ${text(m.contact_name) ?? ''} removed from ${companyName(m)}`
+    case 'company.setup_completed':
+      return `${companyName(m)} completed its company profile (first-time setup)`
     default:
       return entry.action.replace(/[._]/g, ' ')
   }

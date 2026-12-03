@@ -38,8 +38,6 @@ const PRIMARY = `${BUTTON} bg-green-700 text-white hover:bg-green-800`
 const SECONDARY = `${BUTTON} border border-gray-300 text-gray-700 hover:bg-gray-50`
 const ICON_BUTTON = 'rounded p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 disabled:opacity-40'
 
-const EMPTY_COMPANY = { name: '', contactName: '', contactEmail: '', contactPhone: '' }
-
 export default function FloorsTenantsClient({
   slug,
   floors,
@@ -58,9 +56,6 @@ export default function FloorsTenantsClient({
   const [editingFloor, setEditingFloor] = useState<{ id: string; label: string; level: string } | null>(null)
   const [assignChoice, setAssignChoice] = useState<Record<string, string>>({})
 
-  const [showCompanyForm, setShowCompanyForm] = useState(false)
-  const [companyForm, setCompanyForm] = useState(EMPTY_COMPANY)
-  const [editingCompany, setEditingCompany] = useState<{ id: string } & typeof EMPTY_COMPANY | null>(null)
   const [linkChoice, setLinkChoice] = useState<Record<string, string>>({})
 
   const base = `/api/properties/${encodeURIComponent(slug)}`
@@ -102,7 +97,7 @@ export default function FloorsTenantsClient({
         <h2 className="text-xl font-bold text-gray-900">Floors &amp; Tenants</h2>
         <p className="text-sm text-gray-500">
           {canManageFloors
-            ? 'Add or remove floors, set the tenant company for each floor and manage tenant companies.'
+            ? 'Add or remove floors, set the tenant company for each floor and link tenant users to their company.'
             : 'Floors of this property and the companies that occupy them.'}
         </p>
       </div>
@@ -274,9 +269,9 @@ export default function FloorsTenantsClient({
         </div>
       </section>
 
-      {/* Companies */}
+      {/* Companies (profiles are managed in Tenant Companies, D34) */}
       <section className="rounded-xl border border-gray-200 bg-white">
-        <div className="flex items-center justify-between gap-2 border-b border-gray-100 px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 px-5 py-4">
           <div className="flex items-center gap-2">
             <Building2 className="h-4 w-4 text-gray-400" />
             <h3 className="text-sm font-semibold text-gray-900">Tenant companies</h3>
@@ -288,73 +283,41 @@ export default function FloorsTenantsClient({
                 <UserPlus className="h-4 w-4" /> Invite tenant user
               </Link>
             )}
-            {canManageCompanies && !showCompanyForm && (
-              <button type="button" className={PRIMARY} onClick={() => setShowCompanyForm(true)}>
-                <Plus className="h-4 w-4" /> Add company
-              </button>
-            )}
+            <Link href={`/${slug}/companies`} className={canManageCompanies ? PRIMARY : SECONDARY}>
+              {canManageCompanies ? 'Manage companies' : 'View companies'}
+            </Link>
           </div>
         </div>
-
-        {canManageCompanies && showCompanyForm && (
-          <form
-            className="grid grid-cols-1 gap-3 border-b border-gray-100 px-5 py-4 sm:grid-cols-2 lg:grid-cols-5"
-            onSubmit={async (e) => {
-              e.preventDefault()
-              const ok = await call('add-company', `${base}/companies`, 'POST', companyForm, 'Company added.')
-              if (ok) { setCompanyForm(EMPTY_COMPANY); setShowCompanyForm(false) }
-            }}
-          >
-            <input className={INPUT} placeholder="Company name *" required maxLength={120} value={companyForm.name} onChange={(e) => setCompanyForm((f) => ({ ...f, name: e.target.value }))} />
-            <input className={INPUT} placeholder="Contact person" value={companyForm.contactName} onChange={(e) => setCompanyForm((f) => ({ ...f, contactName: e.target.value }))} />
-            <input className={INPUT} placeholder="Contact email" type="email" value={companyForm.contactEmail} onChange={(e) => setCompanyForm((f) => ({ ...f, contactEmail: e.target.value }))} />
-            <input className={INPUT} placeholder="Contact phone" value={companyForm.contactPhone} onChange={(e) => setCompanyForm((f) => ({ ...f, contactPhone: e.target.value }))} />
-            <div className="flex gap-2">
-              <button type="submit" className={PRIMARY} disabled={busy === 'add-company'}>Save</button>
-              <button type="button" className={SECONDARY} onClick={() => { setShowCompanyForm(false); setCompanyForm(EMPTY_COMPANY) }}>Cancel</button>
-            </div>
-          </form>
-        )}
 
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-100 bg-gray-50 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
                 <th className="px-5 py-3">Company</th>
-                <th className="px-5 py-3">Contact</th>
+                <th className="px-5 py-3">Primary contact</th>
                 <th className="px-5 py-3">Floors</th>
                 <th className="px-5 py-3">Users</th>
                 <th className="px-5 py-3">Status</th>
-                {canManageCompanies && <th className="px-5 py-3 text-right">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {companies.length === 0 ? (
-                <tr><td colSpan={6} className="px-5 py-10 text-center text-gray-400">No tenant companies yet.</td></tr>
+                <tr><td colSpan={5} className="px-5 py-10 text-center text-gray-400">No tenant companies yet.</td></tr>
               ) : companies.map((company) => {
                 const users = linked.filter((member) => member.company_id === company.id)
-                const editing = editingCompany?.id === company.id
                 return (
                   <tr key={company.id} className={company.is_active ? '' : 'bg-gray-50/60 text-gray-400'}>
-                    <td className="px-5 py-3 font-medium text-gray-900">
-                      {editing ? (
-                        <input className={INPUT} value={editingCompany.name} maxLength={120} onChange={(e) => setEditingCompany({ ...editingCompany, name: e.target.value })} />
-                      ) : company.name}
+                    <td className="px-5 py-3">
+                      <Link href={`/${slug}/companies/${company.id}`} className="font-medium text-green-700 hover:underline">
+                        {company.name}
+                      </Link>
                     </td>
                     <td className="px-5 py-3 text-gray-600">
-                      {editing ? (
-                        <div className="grid gap-1.5">
-                          <input className={INPUT} placeholder="Contact person" value={editingCompany.contactName} onChange={(e) => setEditingCompany({ ...editingCompany, contactName: e.target.value })} />
-                          <input className={INPUT} placeholder="Contact email" value={editingCompany.contactEmail} onChange={(e) => setEditingCompany({ ...editingCompany, contactEmail: e.target.value })} />
-                          <input className={INPUT} placeholder="Contact phone" value={editingCompany.contactPhone} onChange={(e) => setEditingCompany({ ...editingCompany, contactPhone: e.target.value })} />
-                        </div>
-                      ) : (
-                        <div className="text-xs leading-5">
-                          <div>{company.contact_name ?? '—'}</div>
-                          {company.contact_email && <div className="text-gray-500">{company.contact_email}</div>}
-                          {company.contact_phone && <div className="text-gray-500">{company.contact_phone}</div>}
-                        </div>
-                      )}
+                      <div className="text-xs leading-5">
+                        <div>{company.contact_name ?? '—'}</div>
+                        {company.contact_email && <div className="text-gray-500">{company.contact_email}</div>}
+                        {company.contact_phone && <div className="text-gray-500">{company.contact_phone}</div>}
+                      </div>
                     </td>
                     <td className="px-5 py-3 text-gray-600">{company.floors.map((floor) => floor.label).join(', ') || '—'}</td>
                     <td className="px-5 py-3 text-gray-600">
@@ -365,63 +328,6 @@ export default function FloorsTenantsClient({
                         {company.is_active ? 'Active' : 'Inactive'}
                       </span>
                     </td>
-                    {canManageCompanies && (
-                      <td className="px-5 py-3">
-                        <div className="flex items-center justify-end gap-1">
-                          {editing ? (
-                            <>
-                              <button
-                                type="button"
-                                className={SECONDARY}
-                                disabled={busy === `company-${company.id}`}
-                                onClick={async () => {
-                                  const { id, ...fields } = editingCompany
-                                  const ok = await call(`company-${id}`, `${base}/companies/${id}`, 'PATCH', fields, 'Company updated.')
-                                  if (ok) setEditingCompany(null)
-                                }}
-                              >
-                                Save
-                              </button>
-                              <button type="button" className={ICON_BUTTON} title="Cancel" onClick={() => setEditingCompany(null)}><X className="h-4 w-4" /></button>
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                className={ICON_BUTTON}
-                                title="Edit"
-                                onClick={() => setEditingCompany({
-                                  id: company.id,
-                                  name: company.name,
-                                  contactName: company.contact_name ?? '',
-                                  contactEmail: company.contact_email ?? '',
-                                  contactPhone: company.contact_phone ?? '',
-                                })}
-                              >
-                                <Pencil className="h-4 w-4" />
-                              </button>
-                              <button
-                                type="button"
-                                className={`${SECONDARY} text-xs`}
-                                disabled={busy === `toggle-${company.id}`}
-                                onClick={() => {
-                                  const toggleCompany = () => void call(`toggle-${company.id}`, `${base}/companies/${company.id}`, 'PATCH', { isActive: !company.is_active }, company.is_active ? 'Company deactivated.' : 'Company reactivated.')
-                                  if (!company.is_active) return toggleCompany()
-                                  setPendingConfirm({
-                                    title: 'Deactivate company',
-                                    message: `Deactivate ${company.name}? Its floors become vacant and its users lose access to requests.`,
-                                    confirmLabel: 'Deactivate',
-                                    run: toggleCompany,
-                                  })
-                                }}
-                              >
-                                {company.is_active ? 'Deactivate' : 'Reactivate'}
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    )}
                   </tr>
                 )
               })}

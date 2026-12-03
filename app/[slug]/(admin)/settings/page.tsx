@@ -12,7 +12,7 @@ import CompanyProfileClient from './CompanyProfileClient'
 
 interface Props {
   params: Promise<{ slug: string }>
-  searchParams: Promise<{ tab?: string }>
+  searchParams: Promise<{ tab?: string; inviteCompany?: string }>
 }
 
 const TABS = {
@@ -29,8 +29,8 @@ const TABS = {
     subtitle: 'Update your personal details and password',
   },
   company: {
-    title: 'Company Profile',
-    subtitle: 'Manage your company details and contact information',
+    title: 'Property Profile',
+    subtitle: "Manage the property's name, address and contact information",
   },
 } as const
 
@@ -38,7 +38,7 @@ type TabKey = keyof typeof TABS
 
 export default async function SettingsPage({ params, searchParams }: Props) {
   const { slug } = await params
-  const { tab } = await searchParams
+  const { tab, inviteCompany } = await searchParams
   const activeTab: TabKey | null = tab && tab in TABS ? (tab as TabKey) : null
   const { user, service, property: currentProperty, actor } = await requirePage(slug, 'portal.admin')
   const propertyId = currentProperty.id
@@ -57,6 +57,7 @@ export default async function SettingsPage({ params, searchParams }: Props) {
   const canManageMembers = can(actor, 'members.manage')
   const canManageIntegrations = can(actor, 'property.integrations.manage')
   const canEditProfile = can(actor, 'property.profile.edit')
+  const canViewAudit = can(actor, 'audit.view')
   const navActor = toClientActor(actor)
 
   const [{ data: engineers }, roles, { data: pendingInvitations }, { data: property }, { data: companies }] = await Promise.all([
@@ -104,6 +105,7 @@ export default async function SettingsPage({ params, searchParams }: Props) {
           pendingInviteCount={pendingInvitations?.length ?? 0}
           canManageSettings={canManageMembers}
           canEditProfile={canEditProfile}
+          canViewAudit={canViewAudit}
         />
       </div>
     )
@@ -148,6 +150,7 @@ export default async function SettingsPage({ params, searchParams }: Props) {
           canManageMembers={canManageMembers}
           actor={navActor}
           companies={companies ?? []}
+          inviteCompanyId={inviteCompany && companies?.some((company) => company.id === inviteCompany) ? inviteCompany : undefined}
         />
       ) : (
         <p className="text-sm text-gray-500">Your role cannot view the member list.</p>

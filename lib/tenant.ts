@@ -6,6 +6,7 @@ import type { MemberActor } from '@/lib/authz/actor'
 import { can } from '@/lib/authz/permissions'
 import { latestCosting } from '@/lib/costing'
 import { loadCompanyFloors } from '@/lib/floors'
+import { loadCompanyProfile, type CompanyProfileData } from '@/lib/company-profile-server'
 import { getPriorityOption } from '@/lib/priority'
 import {
   matchesTenantFilter,
@@ -248,6 +249,20 @@ export async function getTenantCompany(context: TenantPortalContext): Promise<Te
   ])
   if (!company) return null
   return { company: company as TenantCompany, floors }
+}
+
+const loadCompanyProfileOnce = cache((service: Service, propertyId: string, companyId: string) =>
+  loadCompanyProfile(service, propertyId, companyId)
+)
+
+/**
+ * The tenant's company profile with its contacts (D34), loaded once per request; null for unlinked tenants or
+ * when it could not be read.
+ */
+export async function getTenantCompanyProfile(context: TenantPortalContext): Promise<CompanyProfileData | null> {
+  const companyId = context.actor.companyId
+  if (!companyId) return null
+  return loadCompanyProfileOnce(context.service, context.property.id, companyId)
 }
 
 /** Props for the new service report modal: requests are filed for the tenant's company and one of its floors. */

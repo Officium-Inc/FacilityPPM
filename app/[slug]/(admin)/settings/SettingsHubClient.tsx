@@ -13,6 +13,7 @@ import {
   UserCircle,
   Building2,
   FileText,
+  History,
 } from 'lucide-react'
 
 interface Props {
@@ -20,8 +21,10 @@ interface Props {
   memberCount: number
   pendingInviteCount: number
   canManageSettings: boolean
-  /** property.profile.edit: Company Profile and Report Settings. */
+  /** property.profile.edit: Property Profile and Report Settings. */
   canEditProfile: boolean
+  /** audit.view: the property's activity log. */
+  canViewAudit: boolean
 }
 
 interface HubItem {
@@ -45,6 +48,7 @@ export default function SettingsHubClient({
   pendingInviteCount,
   canManageSettings,
   canEditProfile,
+  canViewAudit,
 }: Props) {
   const [query, setQuery] = useState('')
 
@@ -63,8 +67,8 @@ export default function SettingsHubClient({
           },
           {
             key: 'company',
-            label: 'Company Profile',
-            description: 'Manage company name, address and contact information',
+            label: 'Property Profile',
+            description: "Manage the property's name, address and contact information",
             href: `/${slug}/settings?tab=company`,
             icon: Building2,
             iconClass: 'bg-teal-50 text-teal-600',
@@ -115,6 +119,18 @@ export default function SettingsHubClient({
             icon: ShieldCheck,
             iconClass: 'bg-violet-50 text-violet-600',
           },
+          ...(canViewAudit
+            ? [
+                {
+                  key: 'activity',
+                  label: 'Activity Log',
+                  description: 'Who changed what: companies, members, roles and settings',
+                  href: `/${slug}/settings/activity`,
+                  icon: History,
+                  iconClass: 'bg-slate-50 text-slate-600',
+                },
+              ]
+            : []),
         ],
       },
       {
@@ -140,7 +156,7 @@ export default function SettingsHubClient({
         ],
       },
     ],
-    [slug, memberCount, pendingInviteCount, canManageSettings, canEditProfile]
+    [slug, memberCount, pendingInviteCount, canManageSettings, canEditProfile, canViewAudit]
   )
 
   const q = query.trim().toLowerCase()

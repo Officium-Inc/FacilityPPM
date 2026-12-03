@@ -4,6 +4,7 @@ import { authorize, requireSession, type Service, type Session } from '@/lib/aut
 import { actorEngineerId, actorLog } from '@/lib/authz/actor'
 import { WORK_ORDER_SCOPE_COLUMNS } from '@/lib/authz/records'
 import type { Action } from '@/lib/authz/permissions'
+import { tenantSetupBlock } from '@/lib/company-profile-server'
 
 interface Params {
   params: Promise<{ id: string }>
@@ -60,6 +61,9 @@ export async function POST(req: NextRequest, { params }: Params) {
   const result = await authorizeComments(session, id, 'workRequest.comment')
   if ('response' in result) return result.response
   const { wo, actor } = result
+  // Tenants finish their company's first-time setup first (D34)
+  const setupBlock = await tenantSetupBlock(service, actor)
+  if (setupBlock) return setupBlock
   const propertyId = wo.property_id as string
 
   const authorEngineerId = actorEngineerId(actor)

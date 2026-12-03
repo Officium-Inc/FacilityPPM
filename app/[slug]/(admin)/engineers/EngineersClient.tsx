@@ -44,6 +44,8 @@ interface Props {
   actor: ClientActor
   /** Active tenant companies; tenant-portal invitations must name one. */
   companies: Array<{ id: string; name: string }>
+  /** Open the invite form for this company (link from a Tenant Companies page). */
+  inviteCompanyId?: string
 }
 
 type ConfirmRemove = { id: string; name: string } | null
@@ -60,15 +62,20 @@ function WorkTypeBadge({ role }: { role: PropertyRole | undefined }) {
   )
 }
 
-export default function EngineersClient({ slug, engineers, roles, invitations: initialInvitations, canManageMembers, actor, companies }: Props) {
+export default function EngineersClient({ slug, engineers, roles, invitations: initialInvitations, canManageMembers, actor, companies, inviteCompanyId }: Props) {
   const router = useProgressRouter()
   const roleById = useMemo(() => new Map(roles.map((role) => [role.id, role])), [roles])
   // Roles this user may give: escalation rule (only roles with less access than their own; Administrators: all)
   const assignable = useMemo(() => roles.filter((role) => canAssignRole(actor, role)), [roles, actor])
 
-  const [showAdd, setShowAdd] = useState(false)
+  // Coming from a company page: the invite form opens with the company and the first tenant role picked
+  const tenantRoleId = assignable.find((role) => role.portal === 'tenant')?.id ?? ''
+  const preset = Boolean(inviteCompanyId && canManageMembers && tenantRoleId)
+  const [showAdd, setShowAdd] = useState(preset)
   const [editId, setEditId] = useState<string | null>(null)
-  const [invite, setInvite] = useState(EMPTY_INVITE)
+  const [invite, setInvite] = useState(() =>
+    preset ? { ...EMPTY_INVITE, property_role_id: tenantRoleId, company_id: inviteCompanyId ?? '' } : EMPTY_INVITE
+  )
   const [editForm, setEditForm] = useState<{ property_role_id: string; phone: string; certifications: string; is_active: boolean }>({
     property_role_id: '', phone: '', certifications: '', is_active: true,
   })
@@ -279,7 +286,7 @@ export default function EngineersClient({ slug, engineers, roles, invitations: i
               <div>
                 <label className="block text-xs font-medium text-gray-700 mb-1">Company *</label>
                 <select value={invite.company_id} onChange={(e) => setInv('company_id', e.target.value)} required className={INPUT}>
-                  <option value="" disabled>{companies.length ? 'Select the tenant company' : 'Add a company in Floors & Tenants first'}</option>
+                  <option value="" disabled>{companies.length ? 'Select the tenant company' : 'Add a company in Tenant Companies first'}</option>
                   {companies.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}
                 </select>
               </div>

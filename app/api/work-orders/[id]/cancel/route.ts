@@ -5,6 +5,7 @@ import { WORK_ORDER_SCOPE_COLUMNS } from '@/lib/authz/records'
 import { logWorkOrderEvent } from '@/lib/work-order-events'
 import { sendCancellationEmail } from '@/lib/email'
 import { syncTenant360WorkOrder } from '@/lib/monday/tenant360'
+import { tenantSetupBlock } from '@/lib/company-profile-server'
 
 interface Params {
   params: Promise<{ id: string }>
@@ -38,6 +39,9 @@ export async function POST(request: NextRequest, { params }: Params) {
   const access = await authorize(session, 'workRequest.cancel', { record: wo })
   if (!access.ok) return access.response
   const { actor } = access
+  // Tenants finish their company's first-time setup first (D34)
+  const setupBlock = await tenantSetupBlock(service, actor)
+  if (setupBlock) return setupBlock
 
   // Tenant Portal members may only cancel before the inspection starts (D9)
   const isTenant = actor.kind === 'member' && actor.portal === 'tenant'

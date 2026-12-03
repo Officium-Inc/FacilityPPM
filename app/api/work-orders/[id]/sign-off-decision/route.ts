@@ -7,6 +7,7 @@ import {
   requestMeta,
   type SignOffDecisionRecord,
 } from '@/lib/approvals'
+import { tenantSetupBlock } from '@/lib/company-profile-server'
 
 interface Params {
   params: Promise<{ id: string }>
@@ -30,6 +31,9 @@ export async function POST(request: NextRequest, { params }: Params) {
   if (!access.ok) return access.response
   const { actor } = access
   if (actor.kind !== 'member') return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  // Tenants finish their company's first-time setup first (D34)
+  const setupBlock = await tenantSetupBlock(service, actor)
+  if (setupBlock) return setupBlock
 
   const body = await request.json().catch(() => null) as Record<string, unknown> | null
   // The sign-off is recorded under the signed-in member's name

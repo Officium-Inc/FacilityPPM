@@ -14,6 +14,7 @@ import {
   AlertTriangle,
   Ban,
   Building2,
+  Briefcase,
   Settings,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -39,6 +40,7 @@ function buildNav(slug: string, actor: ActorLike): NavItem[] {
   }
   if (can(actor, 'floors.view')) {
     nav.push({ href: `${base}/floors`, label: 'Floors & Tenants', icon: Building2 })
+    nav.push({ href: `${base}/companies`, label: 'Tenant Companies', icon: Briefcase })
   }
   if (can(actor, 'maintenance.view')) {
     nav.push({ href: `${base}/assets`, label: 'Assets', icon: Package })

@@ -1,14 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { authorizeForSlug, requireSession } from '@/lib/authz/guard'
-import { companyFields, type CompanyInput } from '@/lib/companies'
+import { logAudit } from '@/lib/audit'
+import { parseCompanyProfileInput } from '@/lib/company-profile'
+import { markSetupCompleteIfReady } from '@/lib/company-profile-server'
 
 interface Params {
   params: Promise<{ slug: string; companyId: string }>
 }
 
 /**
- * Edits a tenant company or (de)activates it (Administrators and Property Managers, D5).
- * Deactivating a company also vacates its floors; its tenant members lose request access until relinked.
+ * Edits a tenant company's profile or (de)activates it (companies.manage, D5, D34). Deactivating a company also
+ * vacates its floors; its tenant members lose request access until relinked.
  */
 export async function PATCH(request: NextRequest, { params }: Params) {
   const { slug, companyId } = await params
@@ -20,13 +22,26 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   if (!access.ok) return access.response
   const { propertyId } = access
 
-  const body = await request.json().catch(() => ({})) as CompanyInput & { isActive?: boolean }
-  const parsed = companyFields(body, { requireName: false })
+  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+  const { isActive, ...profileInput } = body
+  const parsed = parseCompanyProfileInput(profileInput, { partial: true })
   if ('error' in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 })
+  if (isActive !== undefined && typeof isActive !== 'boolean') {
+    return NextResponse.json({ error: 'isActive must be true or false.' }, { status: 400 })
+  }
 
   const updates: Record<string, unknown> = { ...parsed.fields }
-  if (body.isActive !== undefined) updates.is_active = Boolean(body.isActive)
+  if (isActive !== undefined) updates.is_active = isActive
   if (Object.keys(updates).length === 0) return NextResponse.json({ error: 'Nothing to update.' }, { status: 400 })
+  updates.updated_at = new Date().toISOString()
+
+  const { data: before } = await service
+    .from('tenant_companies')
+    .select('is_active')
+    .eq('id', companyId)
+    .eq('property_id', propertyId)
+    .maybeSingle()
+  if (!before) return NextResponse.json({ error: 'Company not found.' }, { status: 404 })
 
   const { data: company, error } = await service
     .from('tenant_companies')
@@ -42,7 +57,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   }
   if (!company) return NextResponse.json({ error: 'Company not found.' }, { status: 404 })
 
-  if (body.isActive === false) {
+  if (isActive === false) {
     await service
       .from('floor_occupancies')
       .update({ ends_on: new Date().toISOString().slice(0, 10) })
@@ -51,5 +66,15 @@ export async function PATCH(request: NextRequest, { params }: Params) {
       .is('ends_on', null)
   }
 
-  return NextResponse.json({ company })
+  const audit = { propertyId, userId: session.user.id, actor: access.actor, entityType: 'tenant_company', entityId: companyId }
+  const changed = Object.keys(parsed.fields)
+  if (changed.length > 0) {
+    await logAudit(service, { ...audit, action: 'company.updated', metadata: { name: company.name, changed } })
+  }
+  if (isActive !== undefined && isActive !== before.is_active) {
+    await logAudit(service, { ...audit, action: isActive ? 'company.reactivated' : 'company.deactivated', metadata: { name: company.name } })
+  }
+
+  const setupCompleted = changed.length > 0 && (await markSetupCompleteIfReady(service, propertyId, companyId))
+  return NextResponse.json({ company, setupCompleted })
 }

@@ -102,11 +102,27 @@ export interface TenantCompany {
   id: string
   property_id: string
   name: string
+  /** Primary contact (D34). */
   contact_name: string | null
   contact_email: string | null
   contact_phone: string | null
   is_active: boolean
   created_at: string
+  // Company profile (migration 029; absent before it is applied)
+  legal_name?: string | null
+  business_type?: string | null
+  industry?: string | null
+  business_address?: string | null
+  main_phone?: string | null
+  fax?: string | null
+  tin?: string | null
+  company_email?: string | null
+  website?: string | null
+  other_info?: string | null
+  /** Set once the profile was first completed; null while tenants still have to complete the setup (D34). */
+  setup_completed_at?: string | null
+  setup_completed_by?: string | null
+  updated_at?: string
 }
 
 export interface FloorOccupancy {

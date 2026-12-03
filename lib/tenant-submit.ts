@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { authorize, type Denied, type Session } from '@/lib/authz/guard'
 import type { MemberActor } from '@/lib/authz/actor'
+import { tenantSetupBlock } from '@/lib/company-profile-server'
 import { toStoredFileUrl } from '@/lib/storage-urls'
 
 export const SERVICE_REPORT_BUCKET = 'receipts'
@@ -45,6 +46,9 @@ export async function authorizeTenantSubmit(
   if (access.actor.kind !== 'member' || !access.actor.companyId) {
     return { ok: false, response: NextResponse.json({ error: 'Only tenants can submit work requests.' }, { status: 403 }) }
   }
+  // The company's first-time setup comes first (D34)
+  const blocked = await tenantSetupBlock(session.service, access.actor)
+  if (blocked) return { ok: false, response: blocked }
 
   return { ok: true, actor: access.actor, propertyId, companyId: access.actor.companyId }
 }

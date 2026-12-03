@@ -227,7 +227,7 @@ export default function ReportSettingsClient({
                 </Link>
               )}
               <Link href={`/${slug}/settings?tab=company`} className="text-green-700 hover:underline">
-                Company Profile
+                Property Profile
               </Link>
             </div>
           </Section>
