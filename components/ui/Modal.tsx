@@ -28,6 +28,8 @@ interface ModalProps {
   footer?: React.ReactNode
   /** False while a request is running: Esc, the backdrop and the close button do nothing. */
   dismissible?: boolean
+  /** False for dialogs that must be completed (no close button at all). */
+  closable?: boolean
   bodyClassName?: string
 }
 
@@ -44,6 +46,7 @@ export default function Modal({
   children,
   footer,
   dismissible = true,
+  closable = true,
   bodyClassName,
 }: ModalProps) {
   const titleId = useId()
@@ -118,15 +121,17 @@ export default function Modal({
             <h2 id={titleId} className="text-lg font-semibold text-gray-900">{title}</h2>
             {description && <p id={descriptionId} className="mt-0.5 text-sm text-gray-500">{description}</p>}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={!dismissible}
-            aria-label="Close"
-            className="-mr-2 shrink-0 rounded-lg p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 disabled:opacity-40"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          {closable && (
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={!dismissible}
+              aria-label="Close"
+              className="-mr-2 shrink-0 rounded-lg p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 disabled:opacity-40"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          )}
         </div>
         <div ref={bodyRef} className={cn('min-h-0 flex-1 overflow-y-auto px-6 py-5 sm:px-8 sm:py-6', bodyClassName)}>
           {children}

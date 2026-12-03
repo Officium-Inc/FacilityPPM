@@ -1,5 +1,5 @@
 -- supabase/tests/rls_check.sql
--- Verifies the permission-driven RLS (migrations 022, 025, 026, 027) against the data in this database. Run it on
+-- Verifies the permission-driven RLS (migrations 022, 025, 026, 027, 029) against the data in this database. Run it on
 -- staging first: paste into the Supabase SQL Editor and run. It changes nothing: everything happens in a
 -- transaction that is rolled back. The result lists one row per failed check; an empty result means every check
 -- passed.
@@ -12,7 +12,7 @@
 --   * workRequest.view property → every work order of the property; assigned → only work assigned to them;
 --     company → only their company's; none → nothing (and nothing at all while a license is blocked)
 --   * maintenance data only with maintenance.view, the audit log only with audit.view, other members only with
---     members.view
+--     members.view, company contacts only with floors.view (tenants: their own company's)
 --   * nothing of another property, no invitations, no organization rows without org_ids, no Data API writes
 -- For each active Org Admin (up to 100) it impersonates them with only `org_ids` in the claims: their organization
 -- and its members, no other organization, and every work order of the organization's properties.
@@ -78,6 +78,7 @@ declare
   v_maintenance text;
   v_members text;
   v_audit text;
+  v_floors text;
   v_tables text[] := array[
     'properties', 'sites', 'buildings', 'assets', 'roles', 'engineers', 'ppm_schedules', 'work_orders',
     'checklist_items', 'inventory_items', 'parts_used', 'audit_log', 'invitations', 'work_order_reports',
@@ -85,7 +86,8 @@ declare
     'work_order_comments', 'notifications', 'property_monday_integrations', 'work_order_events',
     'floors', 'tenant_companies', 'floor_occupancies',
     'organizations', 'organization_members', 'organization_invitations',
-    'permission_keys', 'property_roles', 'property_role_permissions'
+    'permission_keys', 'property_roles', 'property_role_permissions',
+    'tenant_company_contacts'
   ];
   v_table text;
 begin
@@ -132,6 +134,7 @@ begin
     v_maintenance := pg_temp.grant_scope(m.role_id, 'maintenance.view');
     v_members := pg_temp.grant_scope(m.role_id, 'members.view');
     v_audit := pg_temp.grant_scope(m.role_id, 'audit.view');
+    v_floors := pg_temp.grant_scope(m.role_id, 'floors.view');
 
     -- Work orders the member should see, counted as the superuser
     select count(*) into v_total
@@ -164,6 +167,8 @@ begin
     if v_bad > 0 then v_failed := v_failed || format('other-property companies visible: %s', v_bad); end if;
     select count(*) into v_bad from public.floors where property_id <> m.property_id;
     if v_bad > 0 then v_failed := v_failed || format('other-property floors visible: %s', v_bad); end if;
+    select count(*) into v_bad from public.tenant_company_contacts where property_id <> m.property_id;
+    if v_bad > 0 then v_failed := v_failed || format('other-property company contacts visible: %s', v_bad); end if;
     select count(*) into v_bad from public.property_roles where property_id <> m.property_id;
     if v_bad > 0 then v_failed := v_failed || format('other-property roles visible: %s', v_bad); end if;
     select count(*) into v_bad from public.invitations;
@@ -199,6 +204,15 @@ begin
       select count(*) into v_bad from public.audit_log;
       if v_bad > 0 then v_failed := v_failed || format('audit log visible without audit.view: %s', v_bad); end if;
     end if;
+    -- Company contacts (029): staff with floors.view, tenants only their own company's
+    if m.portal = 'tenant' then
+      select count(*) into v_bad from public.tenant_company_contacts where company_id is distinct from m.company_id;
+      if v_bad > 0 then v_failed := v_failed || format('contacts of other companies visible: %s', v_bad); end if;
+    elsif not (m.license_ok and v_floors = 'property') then
+      select count(*) into v_bad from public.tenant_company_contacts;
+      if v_bad > 0 then v_failed := v_failed || format('company contacts visible without floors.view: %s', v_bad); end if;
+    end if;
+
     if not (m.license_ok and v_members = 'property') then
       select count(*) into v_bad from public.engineers where user_id is distinct from m.user_id;
       if v_bad > 0 then v_failed := v_failed || format('other members visible without members.view: %s', v_bad); end if;
@@ -220,6 +234,19 @@ begin
     begin
       execute 'update public.property_roles set name = name where false';
       v_failed := v_failed || 'update on property_roles allowed'::text;
+    exception when insufficient_privilege then
+      null; -- expected
+    end;
+    begin
+      execute 'update public.tenant_company_contacts set full_name = full_name where false';
+      v_failed := v_failed || 'update on tenant_company_contacts allowed'::text;
+    exception when insufficient_privilege then
+      null; -- expected
+    end;
+    -- The tenant setup runs only through the app (service role)
+    begin
+      execute 'select public.complete_company_setup(null, null, null, null, null)';
+      v_failed := v_failed || 'complete_company_setup() callable by authenticated'::text;
     exception when insufficient_privilege then
       null; -- expected
     end;

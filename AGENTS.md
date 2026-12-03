@@ -62,7 +62,7 @@ holds the license; only Platform Admin creates organizations and properties (D29
 
 Who may do what is defined in
 [`.github/skills/facilityppm-tenant-isolation/references/portal-role-matrix.md`](.github/skills/facilityppm-tenant-isolation/references/portal-role-matrix.md)
-(the matrix + decision log D1–D33) and implemented in `lib/authz/` (custom property roles: catalog, templates,
+(the matrix + decision log D1–D34) and implemented in `lib/authz/` (custom property roles: catalog, templates,
 `can()`, escalation) and `lib/org/roles.ts` (Org Admins). **Deny by default.** The UI says "Platform Admin"; routes and
 `app_metadata.role` keep `provider`.
 
@@ -91,9 +91,12 @@ app/
       layout.tsx                  requirePage(slug, 'portal.admin') + active-property sync
       page.tsx                    Dashboard overview
       work-orders/  fault-reports/  waived-orders/  floors/  engineers/
-      assets/  schedules/  reports/  settings/   (settings/roles: Roles & Permissions; settings/report: Report Settings)
+      companies/                  Tenant Companies: list (search, filters) and company profile pages (D34)
+      assets/  schedules/  reports/  settings/   (settings/roles: Roles & Permissions; settings/report: Report Settings;
+                                  settings/activity: Activity Log, audit.view)
     tenant/                       Tenant Portal
-      layout.tsx                  Tenant context; "not linked to a company" state (D19)
+      layout.tsx                  Tenant context; "not linked to a company" state (D19); first-time company setup
+                                  dialog while the company profile is incomplete (D34)
       service-requests/           Requests list, detail, in-portal approval/sign-off (/[id]/review)
       company/  settings/
       bills/  request-forms/  visitors/   Placeholders, hidden from the menu
@@ -101,8 +104,9 @@ app/
     files/[bucket]/[...path]/     Authenticated file access (redirects to a 60 s signed URL)
     work-orders/[id]/*            Work order workflow actions (each guarded by lib/authz)
     service-requests/             Tenant submission + photo upload
-    properties/[slug]/            Everything scoped to one property (authorizeForSlug, D31): floors, companies,
-                                  occupancy, members (+ invite), assets, details (property profile),
+    properties/[slug]/            Everything scoped to one property (authorizeForSlug, D31): floors, companies
+                                  (+ contacts, members), occupancy, members (+ invite), assets, details (property profile),
+                                  tenant/company-setup (the tenant's first-time setup, D34),
                                   fault-reports (on behalf), work-orders (PPM), notifications, me (own profile),
                                   roles, report-settings (+ logo, preview), integrations/monday/*
     org/[orgSlug]/                Org portal API (authorizeOrg): profile, members, invitations
@@ -158,6 +162,9 @@ lib/
   work-order-form-data.ts         Its data shape, letterhead and the sample used by the previews (client-safe)
   report-settings.ts              Report Settings: defaults, sections, input parsing, logo paths (client-safe)
   costing.ts                      Line items, formatPeso(), latestCosting()
+  company-profile.ts              Tenant company profile: fields, validation, setup completeness (client-safe, D34)
+  company-profile-server.ts       loadCompanyProfile(), markSetupCompleteIfReady(), tenantSetupBlock() (server)
+  audit.ts                        logAudit(): one audit_log row per administrative action (never throws)
   tenant.ts, tenant-submit.ts     Tenant Portal context and submission rules
   provider/                       Licenses, accounts, activity, audit labels, support view
   email.ts                        nodemailer utilities
@@ -165,7 +172,7 @@ lib/
 types/
   index.ts                        Shared TypeScript interfaces
 supabase/
-  migrations/                     001–028, applied manually in order (see Migrations)
+  migrations/                     001–029, applied manually in order (see Migrations)
   tests/rls_check.sql             RLS verification script for the SQL Editor
 tests/                            Vitest: authz matrix, approval rules, licenses, Org Admin rules, access lists,
                                   storage URLs, tokens
@@ -491,7 +498,11 @@ buildings         id, site_id→sites, name, floors
 assets            id, building_id→buildings, name, category, make, model, serial_no, status
 ppm_schedules     id, asset_id→assets, title, frequency, interval_days, next_due, priority
 floors            id, property_id, building_id (nullable), label (unique per property), level, sort_order
-tenant_companies  id, property_id, name, contact_email, contact_phone, is_active
+tenant_companies  id, property_id, name, contact_name/_email/_phone (primary contact), is_active, legal_name,
+                  business_type, industry, business_address, main_phone, fax, tin, company_email, website,
+                  other_info, setup_completed_at/by, updated_at (profile, 029)
+tenant_company_contacts  id, property_id, company_id, kind ('representative'|'emergency'), full_name, job_title,
+                  email, phone, relationship, sort_order (029)
 floor_occupancies id, property_id, floor_id, company_id, starts_on, ends_on (one open row per floor)
 permission_keys   key, module, label, portals[], scopes[]   (catalog mirror of lib/authz/catalog.ts)
 property_roles    id, property_id, name, description, portal ('staff'|'tenant'), work_type ('none'|'engineer'|
@@ -541,11 +552,13 @@ Rewrite migrations and their deploy constraints:
 | `026_property_roles.sql` | Permission catalog, per-property roles with portal and work type, grants, the 5 default roles seeded per property (and by a permanent trigger for new properties), members and invitations mapped to property roles, sync triggers between `role_id`/`role_name` and `property_role_id` | **Before** the custom-roles app |
 | `027_permission_rls.sql` | RLS on permission keys instead of role names (`my_grants()`, `scope_*()`), read policies for the role tables | Right after 026, then `rls_check.sql` (must be empty) |
 | `028_report_settings.sql` | Report Settings columns on `properties` (logo, title, subtitle, hidden sections) with CHECK constraints; no new table or policy | **Before** the Report Settings app (older apps ignore the columns; the new app shows defaults and cannot save without them) |
+| `029_company_profile.sql` | Tenant company profile columns, `tenant_company_contacts` (read policy like `tenant_companies`), `complete_company_setup()` (service role only) | **Before** the Tenant Companies app, then `rls_check.sql` (must be empty). After deploying, every company whose profile is incomplete asks its tenants for the first-time setup (D34): tell property administrators, who can also fill in profiles themselves |
 
-The organization rebuild continues with 029 (units), 030 (assets on property), 031 (cleanup: drops the temporary
-triggers and the 022 helpers) and 032 (destructive legacy drop: global `roles`, `engineers.role_id`, sites,
-buildings); see the rebuild plan. Each phase ships its own app version. Report Settings took 028, so comments in
-the applied migrations 025–027 that name "030" (cleanup) and "031" (legacy drop) mean 031 and 032.
+The Tenant360 features continue with 030 (announcements) and 031 (tenant forms). The organization rebuild then
+continues with 032 (units), 033 (assets on property), 034 (cleanup: drops the temporary triggers and the 022
+helpers) and 035 (destructive legacy drop: global `roles`, `engineers.role_id`, sites, buildings); see the rebuild
+plan. Each phase ships its own app version. Comments in the applied migrations 025–027 that name "030" (cleanup)
+and "031" (legacy drop) mean 034 and 035.
 
 ---
 
@@ -562,7 +575,8 @@ the applied migrations 025–027 that name "030" (cleanup) and "031" (legacy dro
 | Broken images / 404 on file links | Buckets are private; stored URLs are identifiers | Pass data through `withFileRouteUrls()` (signed-in) or `withSignedFileUrls()` (token pages) |
 | `.contains()` on a `jsonb` column never matches | supabase-js sends a JS array as a Postgres array literal (`cs.{…}`), invalid JSON | Pass a JSON string: `.contains('photo_urls', JSON.stringify([url]))` |
 | Insert/update fails with `work_orders_no_raw_*` / `invitations_no_raw_token` | Code wrote a raw token column | Write `*_token_hash` with `hashToken()` |
-| Tenant sees "not linked to a company" | Tenant users are not auto-linked (D19) | An Admin/PM links them on the Floors & Tenants page |
+| Tenant sees "not linked to a company" | Tenant users are not auto-linked (D19) | An Admin/PM links them on the company's page (Tenant Companies) or Floors & Tenants |
+| Tenant Portal shows only "Complete your company profile" and tenant actions answer 403 `company_setup_required` | The company profile is incomplete (D34) | Expected: a member of the company completes the setup once, or staff fill in every required field on the company page |
 | Old cost estimate shown after a revision | `work_order_costings` has no unique `work_order_id`; each revision inserts a row and embeds come back unordered | Pick the estimate with `latestCosting()`, never `[0]` |
 | Work order status changed twice by concurrent clicks | Unconditional `.update().eq('id', id)` | Guard workflow updates with `.eq('status', expected).select('id')` and return 409 when no row changed |
 | A write lands in the wrong property with two tabs open | Routes acted on `app_metadata.property_id`, which the last opened tab sets | Property routes live under `/api/properties/[slug]/…` and use `authorizeForSlug` (D31) |

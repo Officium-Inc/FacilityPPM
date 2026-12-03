@@ -50,7 +50,9 @@ organization's properties through `app_metadata.org_ids` plus their org-managed 
 | Add / rename / remove floors | ✅ | ❌ (D4) | ❌ | ❌ | ❌ |
 | Set the tenant company for a floor | ✅ | ❌ (D4) | ❌ | ❌ | ❌ |
 | Remove a tenant company from a floor | ✅ | ❌ (D4) | ❌ | ❌ | ❌ |
-| Add / edit / deactivate tenant companies | ✅ | ✅ (D5) | ❌ | ❌ | ❌ |
+| Add / edit / deactivate tenant companies, their profile and contacts (Tenant Companies, `companies.manage`) | ✅ | ✅ (D5, D34) | ❌ | ❌ | ❌ |
+| View tenant companies and their profiles (`floors.view`) | ✅ | ✅ | ✅ | ❌ | 🔒 own company, read-only (D34) |
+| Complete the company's first-time setup (only while the profile is incomplete) | ❌ | ❌ | ❌ | ❌ | 🔒 any member of the company, once (D34) |
 | Invite / deactivate tenant users (under a company) | ✅ | ✅ (D5) | ❌ | ❌ | ❌ |
 | Invite / deactivate Head Engineer, Service Group | ✅ | ✅ (D6 → D32 escalation rule) | ❌ | ❌ | ❌ |
 | Invite / deactivate Administrator, Property Manager | ✅ | ❌ (D6 → D32 escalation rule) | ❌ | ❌ | ❌ |
@@ -95,7 +97,11 @@ organization's properties through `app_metadata.org_ids` plus their org-managed 
 All tables carry `property_id` and have RLS enabled.
 
 - `floors (id, property_id, building_id null, label, level, sort_order)`, unique `(property_id, label)` (D12)
-- `tenant_companies (id, property_id, name, contact_email, contact_phone, is_active)`
+- `tenant_companies (id, property_id, name, contact_name, contact_email, contact_phone, is_active)` plus the profile
+  (029): `legal_name, business_type, industry, business_address, main_phone, fax, tin, company_email, website,
+  other_info, setup_completed_at, setup_completed_by`
+- `tenant_company_contacts (id, property_id, company_id, kind representative|emergency, full_name, job_title, email,
+  phone, relationship, sort_order)` (D34)
 - `floor_occupancies (id, property_id, floor_id, company_id, starts_on, ends_on null)`, at most one row with
   `ends_on is null` per floor; one company may occupy several floors (D11)
 - `engineers.company_id` — required for `tenant` members, null for staff
@@ -143,6 +149,7 @@ the spec is silent). Override by editing the table cell and the entry here.
 
 | D32 | **Custom roles per property** (migrations 026/027). A role belongs to one property and one portal (staff = Admin Portal, tenant = Tenant Portal; fixed at creation) and holds grants: a permission key from `lib/authz/catalog.ts` (mirrored by `permission_keys`) with a scope (staff: `property` or `assigned`; tenant: `company`). Granting a key also grants what it implies (e.g. execute ⇒ view, at the same scope or narrower). Every property is seeded once with the 5 default roles (the matrix above); defaults are editable and deletable, a deleted default never comes back. The **Administrator** role is locked: every staff key at property scope, computed (so new modules are included), never edited or deleted. **Escalation rule** (replaces D6): Administrators (and so Org Admins) are exempt; anyone else may give, manage, edit or delete a staff role only when its grants are a strict subset of their own, and may give tenant roles when they hold `members.manage`. Nobody edits the role they hold; the last active Administrator cannot be demoted, deactivated or removed. Only `roles.manage` (Administrator by default) edits roles. Unknown keys and scopes fail closed. RLS reads permissions, not role names | Whiteboard decisions 3, 5, 6, 7; multi-tenant RBAC practice (roles scoped to the tenant, built from permission primitives, escalation guardrails) |
 | D33 | Staff roles have a **work type**: None (office roles, e.g. Administrator, Property Manager), Engineer (the supervising engineer, e.g. Head Engineer) or Service Group (manpower). Only members whose role is **Service Group** can be picked when work is assigned: for the inspection when the role holds `workRequest.inspect`, for the work (assign step and PPM "Assigned to") when it holds `workRequest.execute`. Lists and routes apply the same rule (`loadAssignableMembers` / `isEligibleAssignee`), so Administrators and Org Admins are never assignable. Tenant roles have no work type | User decision 2026-11-26: "Service Group is the manpower assigned to fix the requested issue" |
+| D34 | **Tenant company profile and first-time setup** (migration 029). A company's profile is complete with a name, registered name, business type, business address, main phone, TIN, a primary contact (name, email, phone), at least one authorized representative (name, position, email, phone) and one emergency contact (name, phone) — `lib/company-profile.ts`. While it is incomplete and `setup_completed_at` is null, the Tenant Portal layout shows a setup dialog that cannot be dismissed instead of the page, and tenant write routes answer 403 `company_setup_required` (`tenantSetupBlock`: service requests and uploads, cancel, comments, costing and sign-off decisions; emailed token links are not gated). Any active tenant member of the company may complete it, once: `complete_company_setup()` saves the profile and contacts in one conditional transaction (service role only), so concurrent submissions cannot both win. Staff with `companies.manage` filling every required field also completes it (`markSetupCompleteIfReady`). Afterwards tenants read their company's profile and only staff change it. No new permission key: staff read with `floors.view`, tenants their own company (RLS mirrors `tenant_companies`) | User decisions 2026-12-03 (Tenant360 features brief: reduce admin workload, mandatory setup, required fields) |
 
 The permissions in code are `lib/authz/catalog.ts` (keys) and `lib/authz/templates.ts` (the default roles);
 `tests/authz/permissions.test.ts` mirrors this file row by row for the default roles and checks migration 026's seed.
