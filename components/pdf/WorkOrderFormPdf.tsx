@@ -1,5 +1,5 @@
 import { Document, Font, Image, Page, StyleSheet, Text, View } from '@react-pdf/renderer'
-import { ACKNOWLEDGMENT_ROWS, MIN_COST_ROWS, type WorkOrderFormData } from '@/lib/work-order-form'
+import { ACKNOWLEDGMENT_ROWS, MIN_COST_ROWS, type FormLogo, type WorkOrderFormData } from '@/lib/work-order-form-data'
 
 Font.registerHyphenationCallback((word) => [word])
 
@@ -12,6 +12,8 @@ const HEAD = '#e6eef4'
 const styles = StyleSheet.create({
   page: { fontFamily: 'Helvetica', fontSize: 8.5, color: '#111827', paddingTop: 28, paddingHorizontal: 36, paddingBottom: 26 },
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
+  letterhead: { flex: 1, paddingRight: 12, flexDirection: 'row', alignItems: 'center' },
+  logo: { marginRight: 10, objectFit: 'contain' },
   corporation: { fontSize: 15, fontFamily: 'Helvetica-Bold', color: NAVY },
   headerLine: { fontSize: 7.5, color: '#374151', marginTop: 2 },
   titleBox: { backgroundColor: NAVY, paddingVertical: 8, paddingHorizontal: 12, width: 150, alignItems: 'center' },
@@ -74,22 +76,42 @@ function fmtMoney(value: number) {
 
 const COLS = { no: 28, qty: 52, by: 122, unit: 62, total: 72 }
 
-export default function WorkOrderFormPdf({ data, photoBuffers = [] }: { data: WorkOrderFormData; photoBuffers?: Buffer[] }) {
+/** The logo is fitted into this box (points), keeping its proportions. */
+const LOGO_BOX = { width: 130, height: 46 }
+
+function logoSize(logo: FormLogo) {
+  const scale = Math.min(LOGO_BOX.width / logo.width, LOGO_BOX.height / logo.height)
+  return { width: logo.width * scale, height: logo.height * scale }
+}
+
+export default function WorkOrderFormPdf({
+  data,
+  photoBuffers = [],
+  logo = null,
+}: {
+  data: WorkOrderFormData
+  photoBuffers?: Buffer[]
+  logo?: FormLogo | null
+}) {
   const rows = [...data.costRows]
   while (rows.length < MIN_COST_ROWS) rows.push({ description: '', qtyUnit: '', providedBy: '', unitCost: null, totalCost: null, excluded: false })
 
   return (
-    <Document title={`Work Order Request - ${data.woNumber}`}>
+    <Document title={`${data.title} - ${data.woNumber}`}>
       <Page size="A4" style={styles.page}>
         <View style={styles.headerRow}>
-          <View style={{ flex: 1, paddingRight: 12 }}>
-            <Text style={styles.corporation}>{data.corporation}</Text>
-            {data.addressLine ? <Text style={styles.headerLine}>{data.addressLine}</Text> : null}
-            {data.contactLine ? <Text style={styles.headerLine}>{data.contactLine}</Text> : null}
+          <View style={styles.letterhead}>
+            {logo && logo.width > 0 && logo.height > 0 ? (
+              <Image style={[styles.logo, logoSize(logo)]} src={{ data: logo.data, format: 'png' }} />
+            ) : null}
+            <View style={{ flex: 1 }}>
+              <Text style={styles.corporation}>{data.corporation}</Text>
+              {data.addressLine ? <Text style={styles.headerLine}>{data.addressLine}</Text> : null}
+              {data.contactLine ? <Text style={styles.headerLine}>{data.contactLine}</Text> : null}
+            </View>
           </View>
           <View style={styles.titleBox}>
-            <Text style={styles.titleText}>WORK ORDER</Text>
-            <Text style={styles.titleText}>REQUEST</Text>
+            <Text style={styles.titleText}>{data.title}</Text>
           </View>
         </View>
         <Text style={styles.subtitle}>{data.subtitle}</Text>
@@ -129,7 +151,7 @@ export default function WorkOrderFormPdf({ data, photoBuffers = [] }: { data: Wo
         <View style={styles.descBox}>
           {[1, 2, 3].map((n) => <View key={n} style={[styles.descLine, { top: n * 17 }]} />)}
           <Text style={styles.descText}>{data.description ?? ' '}</Text>
-          {photoBuffers.length > 0 ? (
+          {data.sections.photos && photoBuffers.length > 0 ? (
             <View style={styles.photoRow}>
               {photoBuffers.map((buffer, index) => (
                 <Image key={index} style={styles.photo} src={{ data: buffer, format: 'jpg' }} />
@@ -138,41 +160,45 @@ export default function WorkOrderFormPdf({ data, photoBuffers = [] }: { data: Wo
           ) : null}
         </View>
 
-        <View wrap={false}>
-          <Text style={styles.heading}>MATERIALS, TOOLS AND LABOR</Text>
-          <View style={styles.tableHead}>
-            <Text style={[styles.th, { width: COLS.no }]}>No.</Text>
-            <Text style={[styles.th, { flex: 1 }]}>Description</Text>
-            <Text style={[styles.th, { width: COLS.qty }]}>Qty / Unit</Text>
-            <Text style={[styles.th, { width: COLS.by }]}>Provided by*</Text>
-            <Text style={[styles.th, { width: COLS.unit }]}>Unit Cost</Text>
-            <Text style={[styles.th, { width: COLS.total }]}>Total Cost</Text>
-          </View>
-          {rows.map((row, index) => (
-            <View key={index} style={[styles.tr, index % 2 === 1 ? { backgroundColor: SHADE } : {}]}>
-              <Text style={[styles.td, { width: COLS.no, textAlign: 'center' }]}>{index + 1}</Text>
-              <Text style={[styles.td, { flex: 1 }]}>{row.description}</Text>
-              <Text style={[styles.td, { width: COLS.qty }]}>{row.qtyUnit}</Text>
-              <Text style={[styles.td, { width: COLS.by }]}>{row.providedBy}</Text>
-              <Text style={[styles.td, { width: COLS.unit, textAlign: 'right' }]}>{row.unitCost !== null ? fmtMoney(row.unitCost) : ''}</Text>
-              <Text style={[styles.td, { width: COLS.total, textAlign: 'right', color: row.excluded ? '#9ca3af' : '#111827' }]}>
-                {row.totalCost !== null ? fmtMoney(row.totalCost) : ''}
-              </Text>
+        {data.sections.materials ? (
+          <View wrap={false}>
+            <Text style={styles.heading}>MATERIALS, TOOLS AND LABOR</Text>
+            <View style={styles.tableHead}>
+              <Text style={[styles.th, { width: COLS.no }]}>No.</Text>
+              <Text style={[styles.th, { flex: 1 }]}>Description</Text>
+              <Text style={[styles.th, { width: COLS.qty }]}>Qty / Unit</Text>
+              <Text style={[styles.th, { width: COLS.by }]}>Provided by*</Text>
+              <Text style={[styles.th, { width: COLS.unit }]}>Unit Cost</Text>
+              <Text style={[styles.th, { width: COLS.total }]}>Total Cost</Text>
             </View>
-          ))}
-          <View style={styles.totalRow}>
-            <Text style={styles.totalLabel}>ESTIMATED TOTAL   |   *Engineering &amp; Maintenance or Tenant / Lessee</Text>
-            <Text style={styles.totalValue}>{data.estimatedTotal !== null ? `PHP ${fmtMoney(data.estimatedTotal)}` : 'PHP __________'}</Text>
+            {rows.map((row, index) => (
+              <View key={index} style={[styles.tr, index % 2 === 1 ? { backgroundColor: SHADE } : {}]}>
+                <Text style={[styles.td, { width: COLS.no, textAlign: 'center' }]}>{index + 1}</Text>
+                <Text style={[styles.td, { flex: 1 }]}>{row.description}</Text>
+                <Text style={[styles.td, { width: COLS.qty }]}>{row.qtyUnit}</Text>
+                <Text style={[styles.td, { width: COLS.by }]}>{row.providedBy}</Text>
+                <Text style={[styles.td, { width: COLS.unit, textAlign: 'right' }]}>{row.unitCost !== null ? fmtMoney(row.unitCost) : ''}</Text>
+                <Text style={[styles.td, { width: COLS.total, textAlign: 'right', color: row.excluded ? '#9ca3af' : '#111827' }]}>
+                  {row.totalCost !== null ? fmtMoney(row.totalCost) : ''}
+                </Text>
+              </View>
+            ))}
+            <View style={styles.totalRow}>
+              <Text style={styles.totalLabel}>ESTIMATED TOTAL   |   *Engineering &amp; Maintenance or Tenant / Lessee</Text>
+              <Text style={styles.totalValue}>{data.estimatedTotal !== null ? `PHP ${fmtMoney(data.estimatedTotal)}` : 'PHP __________'}</Text>
+            </View>
+            {data.hasExcludedRows ? (
+              <Text style={styles.note}>Items provided by Tenant / Lessee are listed for reference and are not included in the estimated total.</Text>
+            ) : null}
           </View>
-          {data.hasExcludedRows ? (
-            <Text style={styles.note}>Items provided by Tenant / Lessee are listed for reference and are not included in the estimated total.</Text>
-          ) : null}
-        </View>
+        ) : null}
 
-        <View wrap={false}>
-          <Text style={styles.heading}>TERMS AND CONDITIONS</Text>
-          <Text style={styles.terms}>{data.terms}</Text>
-        </View>
+        {data.sections.terms ? (
+          <View wrap={false}>
+            <Text style={styles.heading}>TERMS AND CONDITIONS</Text>
+            <Text style={styles.terms}>{data.terms}</Text>
+          </View>
+        ) : null}
 
         <View wrap={false}>
           <Text style={styles.heading}>APPROVALS</Text>
@@ -204,27 +230,29 @@ export default function WorkOrderFormPdf({ data, photoBuffers = [] }: { data: Wo
           </View>
         </View>
 
-        <View wrap={false}>
-          <Text style={styles.heading}>SERVICE ACKNOWLEDGMENT - COMPLETE AFTER WORK IS FINISHED</Text>
-          <Text style={styles.caption}>I acknowledge that the work above has been completed in accordance with our requirements.</Text>
-          <View style={styles.ackHead}>
-            <Text style={[styles.th, { width: '24%', color: '#111827' }]}>TECHNICIAN NAME</Text>
-            <Text style={[styles.th, { width: '16%', color: '#111827' }]}>DATE</Text>
-            <Text style={[styles.th, { width: '25%', color: '#111827' }]}>ACKNOWLEDGED BY</Text>
-            <Text style={[styles.th, { width: '35%', color: '#111827' }]}>REQUESTOR SIGNATURE / DATE</Text>
-          </View>
-          {data.acknowledgments.slice(0, ACKNOWLEDGMENT_ROWS).map((row, index) => (
-            <View key={index} style={styles.ackRow}>
-              <Text style={[styles.ackCell, { width: '24%' }]}>{`${index + 1}. ${row.technician ?? ''}`}</Text>
-              <Text style={[styles.ackCell, { width: '16%' }]}>{fmtDate(row.date) ?? ''}</Text>
-              <Text style={[styles.ackCell, { width: '25%' }]}>{row.acknowledgedBy ?? ''}</Text>
-              <View style={[styles.ackCell, { width: '35%', flexDirection: 'row', alignItems: 'center' }]}>
-                {row.signature ? <Image style={styles.signatureImage} src={row.signature} /> : null}
-                {row.signedAt ? <Text style={{ fontSize: 7.5, marginLeft: 4 }}>{fmtDate(row.signedAt)}</Text> : null}
-              </View>
+        {data.sections.acknowledgment ? (
+          <View wrap={false}>
+            <Text style={styles.heading}>SERVICE ACKNOWLEDGMENT - COMPLETE AFTER WORK IS FINISHED</Text>
+            <Text style={styles.caption}>I acknowledge that the work above has been completed in accordance with our requirements.</Text>
+            <View style={styles.ackHead}>
+              <Text style={[styles.th, { width: '24%', color: '#111827' }]}>TECHNICIAN NAME</Text>
+              <Text style={[styles.th, { width: '16%', color: '#111827' }]}>DATE</Text>
+              <Text style={[styles.th, { width: '25%', color: '#111827' }]}>ACKNOWLEDGED BY</Text>
+              <Text style={[styles.th, { width: '35%', color: '#111827' }]}>REQUESTOR SIGNATURE / DATE</Text>
             </View>
-          ))}
-        </View>
+            {data.acknowledgments.slice(0, ACKNOWLEDGMENT_ROWS).map((row, index) => (
+              <View key={index} style={styles.ackRow}>
+                <Text style={[styles.ackCell, { width: '24%' }]}>{`${index + 1}. ${row.technician ?? ''}`}</Text>
+                <Text style={[styles.ackCell, { width: '16%' }]}>{fmtDate(row.date) ?? ''}</Text>
+                <Text style={[styles.ackCell, { width: '25%' }]}>{row.acknowledgedBy ?? ''}</Text>
+                <View style={[styles.ackCell, { width: '35%', flexDirection: 'row', alignItems: 'center' }]}>
+                  {row.signature ? <Image style={styles.signatureImage} src={row.signature} /> : null}
+                  {row.signedAt ? <Text style={{ fontSize: 7.5, marginLeft: 4 }}>{fmtDate(row.signedAt)}</Text> : null}
+                </View>
+              </View>
+            ))}
+          </View>
+        ) : null}
       </Page>
     </Document>
   )

@@ -137,7 +137,7 @@ const CATALOG = {
 
   // Property settings
   'property.profile.edit': {
-    module: 'property', label: 'Edit property profile', description: 'Edit the company profile and work order terms',
+    module: 'property', label: 'Edit property profile', description: 'Edit the company profile and the report settings (logo, title, sections, terms)',
     portals: ['staff'], scopes: ['property'], provider: false,
   },
   'property.integrations.manage': {

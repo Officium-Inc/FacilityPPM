@@ -3,7 +3,16 @@ import React, { type ReactElement, type JSXElementConstructor } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import CostingApprovalPdf from '@/components/pdf/CostingApprovalPdf'
 import WorkOrderFormPdf from '@/components/pdf/WorkOrderFormPdf'
-import { fetchFormPhotoBuffers, loadWorkOrderForm } from '@/lib/work-order-form'
+import { samplePhotoJpeg } from '@/lib/image-upload'
+import { resolveReportSettings, type ReportSettingsRow } from '@/lib/report-settings'
+import { fetchFormLogo, fetchFormPhotoBuffers, FORM_PROPERTY_SELECT, loadWorkOrderForm } from '@/lib/work-order-form'
+import {
+  buildFormLetterhead,
+  sampleWorkOrderForm,
+  type FormLogo,
+  type FormProfile,
+  type WorkOrderFormData,
+} from '@/lib/work-order-form-data'
 
 type PdfElement = ReactElement<DocumentProps, string | JSXElementConstructor<unknown>>
 
@@ -40,10 +49,32 @@ export async function renderWorkOrderFormPdf(
   const data = await loadWorkOrderForm(service, workOrderId, { includeSignatures: options.includeSignatures })
   if (!data) return null
 
-  const photoBuffers = await fetchFormPhotoBuffers(service, data.photos)
-  const element = React.createElement(WorkOrderFormPdf, { data, photoBuffers }) as PdfElement
-  const buffer = await renderToBuffer(element)
-  return { buffer: Buffer.from(buffer), fileName: `${data.woNumber}-service-report.pdf` }
+  const [photoBuffers, logo] = await Promise.all([fetchFormPhotoBuffers(service, data.photos), fetchFormLogo(service, data.logoUrl)])
+  const buffer = await renderFormPdf(data, photoBuffers, logo)
+  return { buffer, fileName: `${data.woNumber}-service-report.pdf` }
+}
+
+/**
+ * The service report of a property filled with sample data (Report Settings preview): the real letterhead,
+ * logo and saved settings, grey placeholders for photos.
+ */
+export async function renderSampleWorkOrderFormPdf(service: SupabaseClient, propertyId: string): Promise<RenderedPdf | null> {
+  const { data: property } = await service.from('properties').select(FORM_PROPERTY_SELECT).eq('id', propertyId).maybeSingle()
+  if (!property) return null
+
+  const row = property as FormProfile & ReportSettingsRow & { fax?: string | null; organization?: FormProfile | FormProfile[] | null }
+  const data = sampleWorkOrderForm(buildFormLetterhead(row, first(row.organization)), resolveReportSettings(row))
+  const [photoBuffers, logo] = await Promise.all([
+    Promise.all(data.photos.map(() => samplePhotoJpeg())),
+    fetchFormLogo(service, data.logoUrl),
+  ])
+  const buffer = await renderFormPdf(data, photoBuffers, logo)
+  return { buffer, fileName: 'service-report-sample.pdf' }
+}
+
+async function renderFormPdf(data: WorkOrderFormData, photoBuffers: Buffer[], logo: FormLogo | null) {
+  const element = React.createElement(WorkOrderFormPdf, { data, photoBuffers, logo }) as PdfElement
+  return Buffer.from(await renderToBuffer(element))
 }
 
 /** The cost estimate sent to the tenant for approval. Returns null when there is no costing yet. */

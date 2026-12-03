@@ -86,6 +86,14 @@ describe('fileOwnerFromPath', () => {
     expect(fileOwnerFromPath(`service-reports/${PROPERTY}/1-x.webp`)).toEqual({ kind: 'serviceReport', propertyId: PROPERTY, memberId: null })
   })
 
+  it('finds the property of report logos', () => {
+    expect(fileOwnerFromPath(`branding/${PROPERTY}/1-x.png`)).toEqual({ kind: 'propertyBranding', propertyId: PROPERTY })
+    expect(fileOwnerFromPath(`branding/${PROPERTY.toUpperCase()}/1-x.png`)).toEqual({ kind: 'propertyBranding', propertyId: PROPERTY })
+    expect(fileOwnerFromPath('branding/not-a-uuid/1-x.png')).toBeNull()
+    expect(fileOwnerFromPath(`branding/${PROPERTY}/deeper/1-x.png`)).toBeNull()
+    expect(fileOwnerFromPath(`branding/${PROPERTY}`)).toBeNull()
+  })
+
   it('returns null for unknown layouts', () => {
     expect(fileOwnerFromPath('avatars/me.png')).toBeNull()
     expect(fileOwnerFromPath('receipts/no-id.pdf')).toBeNull()

@@ -2,77 +2,40 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { costingToLineItems, formatQtyUnit, latestCosting, lineItemTotal, providedByLabel, roundMoney } from '@/lib/costing'
 import { getPriorityOption } from '@/lib/priority'
 import { formatRoleName } from '@/lib/roles'
-import { toPdfJpeg } from '@/lib/image-upload'
-import { DEFAULT_WORK_ORDER_TERMS } from '@/lib/work-order-terms'
+import { toPdfJpeg, toPdfLogo } from '@/lib/image-upload'
+import { resolveReportSettings, type ReportSettingsRow } from '@/lib/report-settings'
 import { downloadStoredFile } from '@/lib/storage-files'
-import type { Property } from '@/types'
+import {
+  ACKNOWLEDGMENT_ROWS,
+  buildFormLetterhead,
+  type FormAcknowledgment,
+  type FormCostRow,
+  type FormLogo,
+  type FormPerson,
+  type FormProfile,
+  type WorkOrderFormData,
+} from '@/lib/work-order-form-data'
 
-export const FORM_TITLE = 'WORK ORDER REQUEST'
-export const FORM_SUBTITLE = 'Maintenance and Engineering Service Report'
-export const MIN_COST_ROWS = 4
-export const ACKNOWLEDGMENT_ROWS = 3
+/** The property columns the form reads: everything (the report settings of 028 included) and the letterhead. */
+export const FORM_PROPERTY_SELECT =
+  '*, organization:organizations!properties_organization_id_fkey(slug, name, legal_name, address, city, country, contact_phone)'
+
+export {
+  ACKNOWLEDGMENT_ROWS,
+  MIN_COST_ROWS,
+  type FormAcknowledgment,
+  type FormCostRow,
+  type FormPerson,
+  type WorkOrderFormData,
+} from '@/lib/work-order-form-data'
+
 const MAX_FORM_PHOTOS = 6
-
-export interface FormPerson {
-  name: string | null
-  position: string | null
-}
-
-export interface FormCostRow {
-  description: string
-  qtyUnit: string
-  providedBy: string
-  unitCost: number | null
-  totalCost: number | null
-  /** Supplied by the tenant: shown for reference but not charged. */
-  excluded: boolean
-}
-
-export interface FormAcknowledgment {
-  technician: string | null
-  date: string | null
-  acknowledgedBy: string | null
-  signature: string | null
-  signedAt: string | null
-}
-
-export interface WorkOrderFormData {
-  status: string
-  corporation: string
-  addressLine: string | null
-  contactLine: string | null
-  title: string
-  subtitle: string
-  date: string | null
-  woNumber: string
-  tenantLessee: string | null
-  contactPerson: string | null
-  contactDetail: string | null
-  location: string | null
-  startAt: string | null
-  completedAt: string | null
-  serviceProvider: string
-  serviceContact: string | null
-  leadTime: string | null
-  description: string | null
-  photos: string[]
-  costRows: FormCostRow[]
-  hasExcludedRows: boolean
-  estimatedTotal: number | null
-  terms: string
-  preparedBy: FormPerson
-  notedBy: FormPerson
-  tenantApproval: { name: string | null; date: string | null; signature: string | null }
-  acknowledgments: FormAcknowledgment[]
-}
 
 type Rel<T> = T | T[] | null | undefined
 
-type FormProfile = Pick<Property, 'name' | 'legal_name' | 'address' | 'city' | 'country' | 'contact_phone'>
-
-interface FormProperty extends FormProfile {
-  fax: string | null
-  work_order_terms: string | null
+/** `properties(*)`: the report columns of 028 are absent on older databases, so the settings fall back to defaults. */
+interface FormProperty extends FormProfile, ReportSettingsRow {
+  fax?: string | null
   organization: Rel<FormProfile>
 }
 
@@ -91,10 +54,6 @@ function present(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
-function formatProfileAddress(profile: FormProfile | null): string | null {
-  return [profile?.address, profile?.city, profile?.country].map(present).filter(Boolean).join(', ') || null
-}
-
 /** Builds the Work Order Request form for a work order. It fills in as the workflow progresses. */
 export async function loadWorkOrderForm(
   service: SupabaseClient,
@@ -106,7 +65,7 @@ export async function loadWorkOrderForm(
     .select(`
       *,
       engineers!work_orders_engineer_id_fkey(id, full_name, email, roles:property_roles(name)),
-      properties(*, organization:organizations!properties_organization_id_fkey(name, legal_name, address, city, country, contact_phone)),
+      properties(${FORM_PROPERTY_SELECT}),
       work_order_reports!work_order_reports_work_order_id_fkey(*),
       work_order_costings!work_order_costings_work_order_id_fkey(*),
       work_order_completion_evidence!work_order_completion_evidence_work_order_id_fkey(*)
@@ -158,10 +117,8 @@ export async function loadWorkOrderForm(
     position: present(formatRoleName(one(person?.roles)?.name, '')),
   })
 
-  const propertyName = present(property?.legal_name) ?? present(property?.name) ?? 'Property'
-  const phone = present(organization?.contact_phone) ?? present(property?.contact_phone)
-  const fax = present(property?.fax)
-  const contactParts = [phone ? `Tel. Nos. ${phone}` : null, fax ? `Fax ${fax}` : null].filter(Boolean)
+  const letterhead = buildFormLetterhead(property, organization)
+  const settings = resolveReportSettings(property)
 
   const isThirdParty = wo.execution_mode === 'third_party'
   const contractorName = present(wo.contractor_name)
@@ -204,9 +161,12 @@ export async function loadWorkOrderForm(
     ? personOf(headEngineer)
     : { name: present(verification?.actor_name), position: null }
 
-  const photos = (Array.isArray(report?.photo_urls) ? report.photo_urls : [])
-    .filter((url: unknown): url is string => typeof url === 'string' && url.startsWith('http'))
-    .slice(0, MAX_FORM_PHOTOS)
+  // Photos left off the form (Report Settings) are not loaded at all
+  const photos = settings.sections.photos
+    ? (Array.isArray(report?.photo_urls) ? report.photo_urls : [])
+      .filter((url: unknown): url is string => typeof url === 'string' && url.startsWith('http'))
+      .slice(0, MAX_FORM_PHOTOS)
+    : []
 
   const technician = present(people.get(evidence?.submitted_by_id)?.full_name) ?? engineerName
   const acknowledgments: FormAcknowledgment[] = Array.from({ length: ACKNOWLEDGMENT_ROWS }, () => ({
@@ -224,11 +184,13 @@ export async function loadWorkOrderForm(
 
   return {
     status: wo.status,
-    corporation: present(organization?.legal_name) ?? present(organization?.name) ?? propertyName,
-    addressLine: formatProfileAddress(organization) ?? formatProfileAddress(property),
-    contactLine: contactParts.length > 0 ? contactParts.join('  |  ') : null,
-    title: FORM_TITLE,
-    subtitle: FORM_SUBTITLE,
+    corporation: letterhead.corporation,
+    addressLine: letterhead.addressLine,
+    contactLine: letterhead.contactLine,
+    logoUrl: settings.logoUrl,
+    title: settings.title,
+    subtitle: settings.subtitle,
+    sections: settings.sections,
     date: report?.created_at ?? wo.created_at ?? null,
     woNumber: wo.wo_number,
     tenantLessee: present(report?.tenant_lessee),
@@ -237,7 +199,7 @@ export async function loadWorkOrderForm(
     location: present(report?.location_notes),
     startAt: (assignedEvents ?? [])[0]?.created_at ?? null,
     completedAt: evidence?.submitted_at ?? wo.signed_at ?? null,
-    serviceProvider: isThirdParty && contractorName ? contractorName : propertyName,
+    serviceProvider: isThirdParty && contractorName ? contractorName : letterhead.propertyName,
     serviceContact: isThirdParty ? present(wo.contractor_contact) ?? engineerName : engineerName,
     leadTime: getPriorityOption(wo.priority)?.sla ?? null,
     description: present(report?.fault_description),
@@ -245,7 +207,7 @@ export async function loadWorkOrderForm(
     costRows,
     hasExcludedRows: costRows.some((row) => row.excluded),
     estimatedTotal,
-    terms: present(property?.work_order_terms) ?? DEFAULT_WORK_ORDER_TERMS,
+    terms: settings.terms,
     preparedBy: personOf(preparedPerson),
     notedBy,
     tenantApproval: {
@@ -254,6 +216,17 @@ export async function loadWorkOrderForm(
       signature: options.includeSignatures ? present(wo.costing_approval_signature) : null,
     },
     acknowledgments,
+  }
+}
+
+/** The logo for the PDF (react-pdf cannot embed WebP): a PNG with its pixel size, or null when missing or unreadable. */
+export async function fetchFormLogo(service: SupabaseClient, url: string | null): Promise<FormLogo | null> {
+  if (!url) return null
+  try {
+    const file = await downloadStoredFile(service, url)
+    return file ? await toPdfLogo(file.buffer) : null
+  } catch {
+    return null
   }
 }
 

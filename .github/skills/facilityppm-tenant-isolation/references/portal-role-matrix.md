@@ -46,7 +46,7 @@ organization's properties through `app_metadata.org_ids` plus their org-managed 
 
 | Action | Admin | Property Mgr | Head Eng | Service Group | Tenant |
 |---|---|---|---|---|---|
-| Edit property profile (name, legal name, fax, terms) | ✅ | ✅ (D3) | ❌ | ❌ | ❌ |
+| Edit property profile (name, legal name, fax) and Report Settings (logo, title, sections, terms) — `property.profile.edit` | ✅ | ✅ (D3) | ❌ | ❌ | ❌ |
 | Add / rename / remove floors | ✅ | ❌ (D4) | ❌ | ❌ | ❌ |
 | Set the tenant company for a floor | ✅ | ❌ (D4) | ❌ | ❌ | ❌ |
 | Remove a tenant company from a floor | ✅ | ❌ (D4) | ❌ | ❌ | ❌ |

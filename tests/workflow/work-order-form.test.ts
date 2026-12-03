@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 import { describe, expect, it } from 'vitest'
 import { loadWorkOrderForm } from '@/lib/work-order-form'
+import { DEFAULT_WORK_ORDER_TERMS } from '@/lib/work-order-terms'
 
 const property = {
   name: 'Riverside Tower',
@@ -95,6 +96,45 @@ describe('service report letterhead', () => {
     })
 
     expect(await loadWorkOrderForm(service, 'order')).toMatchObject({ addressLine: '2 Organization Avenue' })
+  })
+
+  it('applies the property’s Report Settings', async () => {
+    const logo = 'https://supabase.test/storage/v1/object/public/receipts/branding/11111111-1111-4111-8111-111111111111/logo.png'
+    const service = formService({
+      order: {
+        properties: {
+          ...property,
+          report_logo_url: logo,
+          report_title: 'SERVICE REPORT',
+          report_subtitle: 'Engineering Department',
+          report_hidden_sections: ['photos', 'acknowledgment'],
+          organization: null,
+        },
+        work_order_reports: { photo_urls: ['https://supabase.test/storage/v1/object/public/receipts/a/b/c.webp'] },
+      },
+    })
+
+    expect(await loadWorkOrderForm(service, 'order')).toMatchObject({
+      logoUrl: logo,
+      title: 'SERVICE REPORT',
+      subtitle: 'Engineering Department',
+      sections: { photos: false, materials: true, terms: true, acknowledgment: false },
+      // Hidden photos are not loaded at all
+      photos: [],
+      terms: property.work_order_terms,
+    })
+  })
+
+  it('uses the default layout when the property has no Report Settings', async () => {
+    const service = formService({ order: { properties: { ...property, work_order_terms: null, organization: null } } })
+
+    expect(await loadWorkOrderForm(service, 'order')).toMatchObject({
+      logoUrl: null,
+      title: 'WORK ORDER REQUEST',
+      subtitle: 'Maintenance and Engineering Service Report',
+      sections: { photos: true, materials: true, terms: true, acknowledgment: true },
+      terms: DEFAULT_WORK_ORDER_TERMS,
+    })
   })
 
   it('uses the property name when there is no organization or property legal name', async () => {

@@ -2,14 +2,14 @@
 
 import { useState } from 'react'
 import type { FormEvent } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Save } from 'lucide-react'
 import type { Property } from '@/types'
-import { DEFAULT_WORK_ORDER_TERMS } from '@/lib/work-order-terms'
 
 interface Props {
   property: Pick<Property, 'name' | 'slug' | 'license_status' | 'address' | 'city' | 'country' | 'contact_email' | 'contact_phone' | 'website'> &
-    Partial<Pick<Property, 'legal_name' | 'fax' | 'work_order_terms'>>
+    Partial<Pick<Property, 'legal_name' | 'fax'>>
   canManage: boolean
 }
 
@@ -25,7 +25,6 @@ export default function CompanyProfileClient({ property, canManage }: Props) {
     contact_phone: property.contact_phone ?? '',
     fax: property.fax ?? '',
     website: property.website ?? '',
-    work_order_terms: property.work_order_terms ?? '',
   })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -83,7 +82,12 @@ export default function CompanyProfileClient({ property, canManage }: Props) {
           <h3 className="text-sm font-semibold text-gray-900">Company details</h3>
           <p className="mt-0.5 text-xs text-gray-500">
             Used on property reports and receipts. The service report takes its letterhead from the Organization Profile,
-            uses the details here when a name, address, or phone is missing, and includes the fax when set.
+            uses the details here when a name, address, or phone is missing, and includes the fax when set. Its logo, title
+            and terms are in{' '}
+            <Link href={`/${property.slug}/settings/report`} className="font-medium text-green-700 hover:underline">
+              Report Settings
+            </Link>
+            .
           </p>
         </div>
         <div className="space-y-4 p-6">
@@ -194,29 +198,6 @@ export default function CompanyProfileClient({ property, canManage }: Props) {
                 className={inputClass}
               />
             </div>
-          </div>
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label className="block text-xs font-medium text-gray-700">Work order terms and conditions</label>
-              {canManage && form.work_order_terms !== DEFAULT_WORK_ORDER_TERMS && (
-                <button
-                  type="button"
-                  onClick={() => update('work_order_terms', DEFAULT_WORK_ORDER_TERMS)}
-                  className="text-xs font-medium text-green-700 hover:underline"
-                >
-                  Use default text
-                </button>
-              )}
-            </div>
-            <textarea
-              value={form.work_order_terms}
-              onChange={(e) => update('work_order_terms', e.target.value)}
-              disabled={!canManage}
-              rows={5}
-              placeholder={DEFAULT_WORK_ORDER_TERMS}
-              className={inputClass}
-            />
-            <p className="mt-1 text-xs text-gray-400">Printed on the Work Order Request form. Leave blank to use the default text.</p>
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-gray-700">License status</label>

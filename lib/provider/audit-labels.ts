@@ -83,6 +83,14 @@ export function describeAuditEntry(entry: AuditLike): string {
       return `License changed from ${licenseLabel(m.from)} to ${licenseLabel(m.to)}`
     case 'property.renamed':
       return `Renamed from "${text(m.from) ?? ''}" to "${text(m.to) ?? ''}"`
+    case 'property.report_settings_updated': {
+      const changed = Array.isArray(m.changed) ? m.changed.filter((field): field is string => typeof field === 'string') : []
+      return `Report settings updated${changed.length ? `: ${changed.join(', ')}` : ''}`
+    }
+    case 'property.report_logo_updated':
+      return m.replaced ? 'Report logo replaced' : 'Report logo added'
+    case 'property.report_logo_removed':
+      return 'Report logo removed'
     case 'account.terminated': {
       const members = Array.isArray(m.deactivated_member_ids) ? m.deactivated_member_ids.length : 0
       const banned = Array.isArray(m.banned_user_ids) ? m.banned_user_ids.length : 0

@@ -127,6 +127,8 @@ export type FileOwner =
   | { kind: 'workOrder'; workOrderId: string; propertyId: string | null }
   /** A tenant photo uploaded for a service report; `memberId` is the uploader (null on older uploads). */
   | { kind: 'serviceReport'; propertyId: string; memberId: string | null }
+  /** The property's report logo (Report Settings), printed on every service report of the property. */
+  | { kind: 'propertyBranding'; propertyId: string }
 
 /**
  * Which record a stored file belongs to, from its path. Paths written by the app:
@@ -135,11 +137,15 @@ export type FileOwner =
  *   `receipts/<WO number>-<work order>.pdf`      signed receipts
  *   `audit-reports/<WO number>-<work order>.pdf` audit reports
  *   `service-reports/<property>/<member>/<file>` tenant photos (older: without `<member>`)
+ *   `branding/<property>/<file>`                 report logo (Report Settings)
  */
 export function fileOwnerFromPath(path: string): FileOwner | null {
   const segments = path.split('/')
   const [first, second, third] = segments
 
+  if (first === 'branding') {
+    return segments.length === 3 && UUID.test(second) ? { kind: 'propertyBranding', propertyId: second.toLowerCase() } : null
+  }
   if (first === 'service-reports') {
     if (segments.length === 4 && UUID.test(second) && UUID.test(third)) {
       return { kind: 'serviceReport', propertyId: second.toLowerCase(), memberId: third.toLowerCase() }

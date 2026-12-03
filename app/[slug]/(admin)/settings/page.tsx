@@ -103,6 +103,7 @@ export default async function SettingsPage({ params, searchParams }: Props) {
           memberCount={engineers?.length ?? 0}
           pendingInviteCount={pendingInvitations?.length ?? 0}
           canManageSettings={canManageMembers}
+          canEditProfile={canEditProfile}
         />
       </div>
     )

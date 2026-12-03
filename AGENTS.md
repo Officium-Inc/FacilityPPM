@@ -91,7 +91,7 @@ app/
       layout.tsx                  requirePage(slug, 'portal.admin') + active-property sync
       page.tsx                    Dashboard overview
       work-orders/  fault-reports/  waived-orders/  floors/  engineers/
-      assets/  schedules/  reports/  settings/
+      assets/  schedules/  reports/  settings/   (settings/roles: Roles & Permissions; settings/report: Report Settings)
     tenant/                       Tenant Portal
       layout.tsx                  Tenant context; "not linked to a company" state (D19)
       service-requests/           Requests list, detail, in-portal approval/sign-off (/[id]/review)
@@ -104,7 +104,7 @@ app/
     properties/[slug]/            Everything scoped to one property (authorizeForSlug, D31): floors, companies,
                                   occupancy, members (+ invite), assets, details (property profile),
                                   fault-reports (on behalf), work-orders (PPM), notifications, me (own profile),
-                                  integrations/monday/*
+                                  roles, report-settings (+ logo, preview), integrations/monday/*
     org/[orgSlug]/                Org portal API (authorizeOrg): profile, members, invitations
     provider/organizations/       Platform Admin: organizations, license, termination, Org Admins
     provider/properties/          Platform Admin: create property in an organization, members, invitations
@@ -148,6 +148,9 @@ lib/
   approvals.ts, approval-rules.ts Costing and sign-off decisions (shared by token links and the portal)
   verification-rules.ts           Final verification send-back rules (D28)
   work-order-workflow.ts          Status → workflow step mapping; buildWorkflowSteps() for the detail page timeline
+  work-order-form.ts              Service report (Work Order Request form) loader, logo and photo buffers (server)
+  work-order-form-data.ts         Its data shape, letterhead and the sample used by the previews (client-safe)
+  report-settings.ts              Report Settings: defaults, sections, input parsing, logo paths (client-safe)
   costing.ts                      Line items, formatPeso(), latestCosting()
   tenant.ts, tenant-submit.ts     Tenant Portal context and submission rules
   provider/                       Licenses, accounts, activity, audit labels, support view
@@ -156,7 +159,7 @@ lib/
 types/
   index.ts                        Shared TypeScript interfaces
 supabase/
-  migrations/                     001–025, applied manually in order (see Migrations)
+  migrations/                     001–028, applied manually in order (see Migrations)
   tests/rls_check.sql             RLS verification script for the SQL Editor
 tests/                            Vitest: authz matrix, approval rules, licenses, Org Admin rules, access lists,
                                   storage URLs, tokens
@@ -195,7 +198,7 @@ property_roles` (D32) with its grants in `property_role_permissions`, plus `is_a
 Tenant Portal roles. Every property has 5 default roles (Administrator, which is locked and holds every staff
 permission; Property Manager; Head Engineer; Service Group; Tenant) and any custom roles its Administrators create.
 A role has a portal (staff or tenant, fixed) and, for staff, a work type: None, Engineer or Service Group (D33).
-The global `roles` table and `engineers.role_id` are legacy, kept in step by a sync trigger until migration 031.
+The global `roles` table and `engineers.role_id` are legacy, kept in step by a sync trigger until migration 032.
 `property_ids` (or `org_ids` for the property's organization) is necessary but not sufficient: without an active
 `engineers` row with a current role, the user has no access to that property. Org Admins have org-managed
 Administrator rows (`engineers.org_member_id`) in every property of their organization; property-level member
@@ -390,7 +393,8 @@ import { cn } from '@/lib/utils'
 
 - Upload paths (`fileOwnerFromPath()` maps them to the owning work order):
   `<property>/<work order>/<file>` (work order files), `service-reports/<property>/<member>/<file>` (tenant photos),
-  `receipts/<WO number>-<work order>.pdf`, `audit-reports/<WO number>-<work order>.pdf`.
+  `receipts/<WO number>-<work order>.pdf`, `audit-reports/<WO number>-<work order>.pdf`,
+  `branding/<property>/<file>` (Report Settings logo; `/api/files` serves it to any active member of the property).
   **A new path shape must be added to `fileOwnerFromPath()`** or `/api/files` answers 404.
 - Upload routes return file-route URLs; URLs coming back from the browser are converted to the stored form and
   prefix-checked by `sanitizeWorkOrderFileUrls()` / `sanitizeServiceReportPhotoUrls()`.
@@ -422,7 +426,7 @@ the Data API, where a signed-in user's JWT reaches the database directly (migrat
   organization license, property in `app_metadata.property_ids` or its organization in `org_ids`), `my_grants()`
   (the Administrator role: every staff key), `scope_property_ids(key)`, `scope_assigned(key)`, `scope_company_ids(key)`,
   `my_company_ids()`, `member_property_ids()`, `my_engineer_ids()`, `is_provider()`, `my_org_ids()`. The 022
-  helpers (`staff_property_ids`, …) remain as permission-based wrappers until 030.
+  helpers (`staff_property_ids`, …) remain as permission-based wrappers until 031.
 
 ```sql
 create policy "Role-scoped read work_orders" on work_orders
@@ -454,7 +458,9 @@ organizations     id, slug (unique), name, legal_name, contact_*, address, city,
 organization_members      id, organization_id, user_id, email, full_name, org_role ('owner'|'admin'), is_active
 organization_invitations  id, organization_id, email, org_role, token_hash, expires_at, used_at
 properties        id, slug (unique), name, organization_id→organizations, property_type
-                  ('commercial'|'corporate'|'residential'), license_status, license_expires_at (mirror of the org's)
+                  ('commercial'|'corporate'|'residential'), license_status, license_expires_at (mirror of the org's),
+                  legal_name, fax, work_order_terms, report_logo_url, report_title, report_subtitle,
+                  report_hidden_sections (Report Settings, 028)
 sites             id, property_id→properties, name, address
 buildings         id, site_id→sites, name, floors
 assets            id, building_id→buildings, name, category, make, model, serial_no, status
@@ -509,10 +515,12 @@ Rewrite migrations and their deploy constraints:
 
 | `026_property_roles.sql` | Permission catalog, per-property roles with portal and work type, grants, the 5 default roles seeded per property (and by a permanent trigger for new properties), members and invitations mapped to property roles, sync triggers between `role_id`/`role_name` and `property_role_id` | **Before** the custom-roles app |
 | `027_permission_rls.sql` | RLS on permission keys instead of role names (`my_grants()`, `scope_*()`), read policies for the role tables | Right after 026, then `rls_check.sql` (must be empty) |
+| `028_report_settings.sql` | Report Settings columns on `properties` (logo, title, subtitle, hidden sections) with CHECK constraints; no new table or policy | **Before** the Report Settings app (older apps ignore the columns; the new app shows defaults and cannot save without them) |
 
-The organization rebuild continues with 028 (units), 029 (assets on property), 030 (cleanup: drops the temporary
-triggers and the 022 helpers) and 031 (destructive legacy drop: global `roles`, `engineers.role_id`, sites,
-buildings); see the rebuild plan. Each phase ships its own app version.
+The organization rebuild continues with 029 (units), 030 (assets on property), 031 (cleanup: drops the temporary
+triggers and the 022 helpers) and 032 (destructive legacy drop: global `roles`, `engineers.role_id`, sites,
+buildings); see the rebuild plan. Each phase ships its own app version. Report Settings took 028, so comments in
+the applied migrations 025–027 that name "030" (cleanup) and "031" (legacy drop) mean 031 and 032.
 
 ---
 

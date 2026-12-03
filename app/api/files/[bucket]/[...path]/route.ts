@@ -27,8 +27,8 @@ async function authorizeWorkOrderFile(session: Session, workOrderId: string, pro
 
 /**
  * Serves a file from the private storage buckets (migration 023): the caller must be allowed to view the
- * work order the file belongs to (or be the tenant who uploaded a photo for a report not submitted yet).
- * Redirects to a short-lived signed URL.
+ * work order the file belongs to (or be the tenant who uploaded a photo for a report not submitted yet, or a
+ * member of the property for its report logo). Redirects to a short-lived signed URL.
  */
 export async function GET(_request: NextRequest, { params }: Params) {
   const { bucket, path } = await params
@@ -43,6 +43,13 @@ export async function GET(_request: NextRequest, { params }: Params) {
   if (owner.kind === 'workOrder') {
     const access = await authorizeWorkOrderFile(session, owner.workOrderId, owner.propertyId)
     if (!access.ok) return access.response
+  } else if (owner.kind === 'propertyBranding') {
+    // The logo is printed on every service report of the property: any active member (staff or tenant) may load it
+    const staff = await authorize(session, 'portal.admin', { propertyId: owner.propertyId })
+    if (!staff.ok) {
+      const tenant = await authorize(session, 'portal.tenant', { propertyId: owner.propertyId })
+      if (!tenant.ok) return notFound()
+    }
   } else {
     // Once the report is submitted, the photo belongs to its work order.
     // photo_urls is jsonb: pass a JSON array (an array argument would be sent as a Postgres array literal).

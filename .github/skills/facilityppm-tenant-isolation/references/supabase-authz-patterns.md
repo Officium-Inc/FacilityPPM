@@ -169,7 +169,8 @@ data tenants must not see.
 
 - Buckets are private with no storage policies (migration 023, D26); only the service role reads/writes.
 - Object paths: `<property>/<work order>/<file>`, `service-reports/<property>/<member>/<file>`,
-  `receipts/<WO number>-<work order>.pdf`, `audit-reports/<WO number>-<work order>.pdf`.
+  `receipts/<WO number>-<work order>.pdf`, `audit-reports/<WO number>-<work order>.pdf`,
+  `branding/<property>/<file>` (report logo: any active member of the property may load it).
   `fileOwnerFromPath()` (`lib/storage-urls.ts`) maps each shape to the owning record — extend it for new shapes.
 - The database keeps the public-object URL as an identifier. Browsers get:
   `withFileRouteUrls()` / `fileRouteUrl()` → `/api/files/<bucket>/<path>` (authorizes `workRequest.view`,

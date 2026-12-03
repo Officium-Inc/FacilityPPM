@@ -12,6 +12,7 @@ import {
   SearchX,
   UserCircle,
   Building2,
+  FileText,
 } from 'lucide-react'
 
 interface Props {
@@ -19,6 +20,8 @@ interface Props {
   memberCount: number
   pendingInviteCount: number
   canManageSettings: boolean
+  /** property.profile.edit: Company Profile and Report Settings. */
+  canEditProfile: boolean
 }
 
 interface HubItem {
@@ -41,6 +44,7 @@ export default function SettingsHubClient({
   memberCount,
   pendingInviteCount,
   canManageSettings,
+  canEditProfile,
 }: Props) {
   const [query, setQuery] = useState('')
 
@@ -64,7 +68,21 @@ export default function SettingsHubClient({
             href: `/${slug}/settings?tab=company`,
             icon: Building2,
             iconClass: 'bg-teal-50 text-teal-600',
-            meta: canManageSettings ? undefined : 'View only',
+            meta: canEditProfile ? undefined : 'View only',
+          },
+        ],
+      },
+      {
+        title: 'Reports',
+        items: [
+          {
+            key: 'report',
+            label: 'Report Settings',
+            description: 'Logo, title, sections and terms printed on the service report',
+            href: `/${slug}/settings/report`,
+            icon: FileText,
+            iconClass: 'bg-indigo-50 text-indigo-600',
+            meta: canEditProfile ? undefined : 'View only',
           },
         ],
       },
@@ -122,7 +140,7 @@ export default function SettingsHubClient({
         ],
       },
     ],
-    [slug, memberCount, pendingInviteCount, canManageSettings]
+    [slug, memberCount, pendingInviteCount, canManageSettings, canEditProfile]
   )
 
   const q = query.trim().toLowerCase()
