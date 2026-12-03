@@ -1,9 +1,11 @@
 'use client'
 
 import { useId, useRef, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { AlertTriangle, ImagePlus, Plus, X } from 'lucide-react'
 import Modal from '@/components/ui/Modal'
+import UploadProgress from '@/components/ui/UploadProgress'
+import { uploadWithProgress } from '@/lib/progress/upload'
 import { cn } from '@/lib/utils'
 
 const MAX_PHOTOS = 6
@@ -30,12 +32,13 @@ export default function NewTenantServiceRequestModal({
   triggerLabel?: string
   variant?: 'primary' | 'link'
 }) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const formId = useId()
   const fileInput = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [uploadProgress, setUploadProgress] = useState<{ label: string; fraction: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [photoUrls, setPhotoUrls] = useState<string[]>([])
   const [form, setForm] = useState(emptyForm(defaultName, defaultContact))
@@ -84,7 +87,8 @@ export default function NewTenantServiceRequestModal({
     const uploaded: string[] = []
     const problems: string[] = []
 
-    for (const file of files.slice(0, room)) {
+    const batch = files.slice(0, room)
+    for (const [index, file] of batch.entries()) {
       if (!file.type.startsWith('image/')) {
         problems.push(`${file.name} is not an image.`)
         continue
@@ -97,11 +101,14 @@ export default function NewTenantServiceRequestModal({
       const body = new FormData()
       body.append('file', file)
       body.append('slug', slug)
+      const label = batch.length > 1 ? `Uploading photo ${index + 1} of ${batch.length}` : 'Uploading photo'
+      setUploadProgress({ label, fraction: 0 })
       try {
-        const res = await fetch('/api/service-requests/upload', { method: 'POST', body })
-        const data = await res.json()
-        if (res.ok && data.url) uploaded.push(data.url)
-        else problems.push(data.error ?? `Could not upload ${file.name}.`)
+        const res = await uploadWithProgress<{ url?: string; error?: string }>('/api/service-requests/upload', body, {
+          onProgress: (fraction) => setUploadProgress({ label, fraction }),
+        })
+        if (res.ok && res.data?.url) uploaded.push(res.data.url)
+        else problems.push(res.data?.error ?? `Could not upload ${file.name}.`)
       } catch {
         problems.push(`Could not upload ${file.name}.`)
       }
@@ -110,6 +117,7 @@ export default function NewTenantServiceRequestModal({
     if (files.length > room) problems.push(`Only ${MAX_PHOTOS} photos can be attached.`)
     setPhotoUrls((current) => [...current, ...uploaded])
     if (problems.length) setError(problems.join(' '))
+    setUploadProgress(null)
     setUploading(false)
   }
 
@@ -307,6 +315,9 @@ export default function NewTenantServiceRequestModal({
                       </button>
                     )}
                   </div>
+                  {uploadProgress && (
+                    <UploadProgress className="mt-2 max-w-xs" label={uploadProgress.label} fraction={uploadProgress.fraction} />
+                  )}
                 </Field>
               </section>
 

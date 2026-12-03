@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import Link from 'next/link'
 import { Activity, AlertTriangle, BarChart3, Building2, Plus, Trash2, Users } from 'lucide-react'
 import LicensePanel from '@/components/provider/LicensePanel'
@@ -33,7 +33,7 @@ interface Props {
 type Tab = 'overview' | 'properties' | 'admins' | 'activity' | 'danger'
 
 export default function OrganizationManageClient({ organization, account, properties, members, invitations, audit }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [tab, setTab] = useState<Tab>('overview')
   const [confirmName, setConfirmName] = useState('')
   const [deleting, setDeleting] = useState(false)

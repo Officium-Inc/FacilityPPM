@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { Check, Mail, Pencil, RefreshCw, Trash2, Users, X } from 'lucide-react'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import {
@@ -37,7 +37,7 @@ const INPUT = 'w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm focu
 
 /** Org Admins (owners and admins) and their invitations (D30). Every Org Admin is an Administrator in every property. */
 export default function OrgMembersPanel({ apiBase, organizationName, members, invitations, actor }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const roles = assignableOrgRoles(actor)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editRole, setEditRole] = useState<OrgRole>('admin')

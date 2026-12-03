@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import Link from 'next/link'
 import { ArrowLeft } from 'lucide-react'
 
@@ -23,7 +23,7 @@ interface Props {
 }
 
 export default function NewWorkOrderForm({ slug, schedules, engineers }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import type { WorkOrder } from '@/types'
 import SignaturePad from './SignaturePad'
 import RejectPanel from './RejectPanel'
@@ -36,7 +36,7 @@ export default function SignOffPage({
   embedded,
   defaultName,
 }: SignOffPageProps) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [step, setStep] = useState<Step>('sign')
   const [signature, setSignature] = useState<string | null>(null)
   const [confirmed, setConfirmed] = useState(false)

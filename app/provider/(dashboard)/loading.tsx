@@ -1,12 +1,5 @@
-import LoadingState from '@/components/layout/LoadingState'
+import { DashboardSkeleton } from '@/components/layout/PageSkeletons'
 
 export default function ProviderDashboardLoading() {
-  return (
-    <LoadingState
-      title="Loading control panel"
-      message="Preparing provider tools..."
-      tone="blue"
-      className="min-h-[calc(100dvh-7rem)]"
-    />
-  )
+  return <DashboardSkeleton label="Loading control panel…" />
 }

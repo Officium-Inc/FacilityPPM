@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import Link from 'next/link'
 import { ArrowLeft } from 'lucide-react'
 import { slugify } from '@/lib/reserved-slugs'
@@ -9,7 +9,7 @@ import { slugify } from '@/lib/reserved-slugs'
 const INPUT = 'w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent'
 
 export default function NewOrganizationPage() {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')
   const [slugEdited, setSlugEdited] = useState(false)

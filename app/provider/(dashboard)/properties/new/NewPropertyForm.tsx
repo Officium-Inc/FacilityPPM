@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import Link from 'next/link'
 import { ArrowLeft } from 'lucide-react'
 import { slugify } from '@/lib/reserved-slugs'
@@ -22,7 +22,7 @@ interface Props {
 }
 
 export default function NewPropertyForm({ organizations, initialOrganizationId }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [organizationId, setOrganizationId] = useState(initialOrganizationId)
   const [name, setName] = useState('')
   const [slug, setSlug] = useState('')

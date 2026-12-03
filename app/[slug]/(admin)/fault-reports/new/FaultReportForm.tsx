@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { AlertTriangle } from 'lucide-react'
 import { PRIORITY_OPTIONS, priorityOptionLabel } from '@/lib/priority'
 
@@ -11,7 +11,7 @@ const URGENCY_OPTIONS = [...PRIORITY_OPTIONS].reverse().map((option) => ({
 }))
 
 export default function FaultReportForm({ slug }: { slug: string }) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 

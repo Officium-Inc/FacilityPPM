@@ -1,13 +1,14 @@
 'use client'
 
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { useRouter } from 'next/navigation'
 import { LogOut, Bell, ChevronDown, Check, ArrowLeftRight, AtSign, ExternalLink, Building2 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { formatPHT } from '@/lib/utils'
-import LoadingState from './LoadingState'
+import { progress } from '@/lib/progress/store'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
+import Spinner from '@/components/ui/Spinner'
 
-const switchOverlayStyles = `
+const dropdownStyles = `
 @keyframes dropdownIn {
   from { opacity: 0; transform: translateY(-6px) scale(0.97); }
   to   { opacity: 1; transform: translateY(0) scale(1); }
@@ -51,7 +52,7 @@ export default function TopbarClient({
 }) {
   // Notifications belong to the member row of the property being viewed
   const notificationsUrl = currentSlug ? `/api/properties/${encodeURIComponent(currentSlug)}/notifications` : null
-  const router = useRouter()
+  const router = useProgressRouter()
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const [switching, setSwitching] = useState(false)
   const [switchingTo, setSwitchingTo] = useState<string | null>(null)
@@ -133,6 +134,8 @@ export default function TopbarClient({
     setSwitching(true)
     setSwitchingTo(targetName)
     setDropdownOpen(false)
+    // The top bar runs until the next page replaces this one (a hard navigation after the session refresh)
+    const task = progress.begin('op')
 
     try {
       await fetch('/api/switch-property', {
@@ -144,6 +147,7 @@ export default function TopbarClient({
       await supabase.auth.refreshSession()
       window.location.assign(`/${targetSlug}`)
     } catch {
+      task.done()
       setSwitching(false)
       setSwitchingTo(null)
     }
@@ -153,19 +157,7 @@ export default function TopbarClient({
 
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-gray-200 bg-white pl-14 pr-3 sm:pr-6 md:pl-6">
-      <style>{switchOverlayStyles}</style>
-
-      {/* Full-page switching overlay */}
-      {switching && (
-        <div className="fixed inset-0 z-[9999]">
-          <LoadingState
-            fullScreen
-            title={switchingTo ? `Switching to ${switchingTo}` : 'Switching property'}
-            message="Refreshing your workspace and permissions..."
-            className="bg-white/90 backdrop-blur-sm"
-          />
-        </div>
-      )}
+      <style>{dropdownStyles}</style>
       <div className="flex min-w-0 items-center gap-2">
         <h1 className="truncate text-sm font-semibold text-gray-900 sm:text-base">{title}</h1>
 
@@ -174,11 +166,23 @@ export default function TopbarClient({
             <button
               onClick={() => setDropdownOpen((o) => !o)}
               disabled={switching}
-              className="flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700 px-2 py-1 rounded-md hover:bg-gray-100 transition-colors disabled:opacity-50"
+              aria-busy={switching || undefined}
+              className="flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700 px-2 py-1 rounded-md hover:bg-gray-100 transition-colors disabled:cursor-wait disabled:opacity-80"
               title="Switch property"
             >
-              <ArrowLeftRight className="w-3 h-3" />
-              <ChevronDown className={`w-3 h-3 transition-transform ${dropdownOpen ? 'rotate-180' : ''}`} />
+              {switching ? (
+                <>
+                  <Spinner className="h-3 w-3" />
+                  <span className="max-w-[10rem] truncate" role="status">
+                    Switching to {switchingTo ?? 'property'}…
+                  </span>
+                </>
+              ) : (
+                <>
+                  <ArrowLeftRight className="w-3 h-3" />
+                  <ChevronDown className={`w-3 h-3 transition-transform ${dropdownOpen ? 'rotate-180' : ''}`} />
+                </>
+              )}
             </button>
 
             {dropdownOpen && (

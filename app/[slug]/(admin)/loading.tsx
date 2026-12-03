@@ -1,11 +1,5 @@
-import LoadingState from '@/components/layout/LoadingState'
+import { DashboardSkeleton } from '@/components/layout/PageSkeletons'
 
 export default function DashboardLoading() {
-  return (
-    <LoadingState
-      title="Loading dashboard"
-      message="Fetching the latest property data..."
-      className="min-h-[calc(100dvh-7rem)]"
-    />
-  )
+  return <DashboardSkeleton label="Loading dashboard…" />
 }

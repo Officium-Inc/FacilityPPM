@@ -113,9 +113,15 @@ app/
     engineers/active-check/       Login: rebuild access lists, answer the starting page
     switch-property/  auth/
 components/
-  ui/                             Modal (shared dialog: sizes sm/md/lg/xl, Esc, focus, scroll lock), ConfirmDialog
-  layout/  dashboard/  work-orders/  tenant/  sign-off/  provider/  org/  settings/  pdf/
+  ui/                             Modal (shared dialog: sizes sm/md/lg/xl, Esc, focus, scroll lock), ConfirmDialog,
+                                  Skeleton (+ Text/Card/StatGrid/Table), Spinner, BusyButton, UploadProgress
+  progress/                       TopProgressBar (root layout), useProgressRouter() (useRouter with the top bar)
+  layout/                         Sidebar, Topbar, PageSkeletons (Dashboard/List/Detail/Settings/Form skeletons
+                                  for loading.tsx)
+  dashboard/  work-orders/  tenant/  sign-off/  provider/  org/  settings/  pdf/
 lib/
+  progress/                       Top bar state (store.ts), click/request filters (links.ts), fetch tracking,
+                                  uploadWithProgress() (XHR, determinate progress) — client-safe
   authz/
     catalog.ts                    Permission keys (module, portals, scopes, implies, provider), normalizePermissions()
     templates.ts                  The 5 default roles (Administrator locked) and work types (None/Engineer/Service Group)
@@ -355,10 +361,29 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 ### Server vs Client Components
 
 - Default: Server Component (async, can use `cookies()`, `redirect()`, `notFound()`)
-- Client: Add `'use client'` directive at top; use for forms, state, `useRouter`, `usePathname`
+- Client: Add `'use client'` directive at top; use for forms, state, `useProgressRouter`, `usePathname`
 - Naming: client wrappers → `*Client.tsx`; forms → `*Form.tsx`
 - `'use client'` files never import `@/lib/supabase/server`, `lib/storage-files.ts` or `lib/authz/guard.ts`
   (`lib/authz/permissions.ts` and `lib/storage-urls.ts` are client-safe)
+
+### Loading and progress
+
+There is no full-screen loader. A thin bar at the top of the page (`components/progress/TopProgressBar.tsx`, mounted
+in the root layout; green, blue in Platform Admin and the org portal) shows the work in progress; pages and parts of
+pages show skeletons.
+
+- **Navigation**: same-origin link clicks and back/forward start the bar automatically. In client components use
+  `useProgressRouter()` instead of `useRouter()`: its `push`/`replace`/`refresh` run in a transition and keep the bar
+  up until the new page or the refreshed data is on screen.
+- **Operations**: same-origin `/api/*` requests that are not GET show the bar automatically (fetch is wrapped). Send
+  the header `x-no-progress: 1` for background calls (autosave, read tracking). `/api/*` links and `download` links
+  never start it (files open without a page navigation).
+- **Uploads**: `uploadWithProgress(url, formData, { onProgress })` (`lib/progress/upload.ts`) reports real progress
+  to the bar; show `<UploadProgress>` next to the file.
+- **Buttons**: disable action buttons while they run (`BusyButton`, or `disabled` + a label swap) to prevent
+  double submissions.
+- **`loading.tsx`**: render a skeleton from `components/layout/PageSkeletons.tsx` that matches the page; never a
+  centred spinner or an overlay. Other work can start manually with `progress.begin('op')` (`lib/progress/store.ts`).
 
 ### Common Patterns
 

@@ -5,6 +5,8 @@ import type { FormEvent, ReactNode } from 'react'
 import Link from 'next/link'
 import { ArrowLeft, FileDown, ImagePlus, Save, Trash2 } from 'lucide-react'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
+import UploadProgress from '@/components/ui/UploadProgress'
+import { uploadWithProgress } from '@/lib/progress/upload'
 import { WorkOrderFormSheet } from '@/components/work-orders/WorkOrderFormView'
 import {
   DEFAULT_REPORT_SUBTITLE,
@@ -74,6 +76,7 @@ export default function ReportSettingsClient({
   const [logoUrl, setLogoUrl] = useState<string | null>(initialLogoUrl)
   const [saving, setSaving] = useState(false)
   const [logoBusy, setLogoBusy] = useState(false)
+  const [logoProgress, setLogoProgress] = useState<number | null>(null)
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [removeError, setRemoveError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -144,17 +147,20 @@ export default function ReportSettingsClient({
       return
     }
     setLogoBusy(true)
+    setLogoProgress(0)
     try {
       const body = new FormData()
       body.append('file', file)
-      const res = await fetch(`${apiBase}/logo`, { method: 'POST', body })
-      if (!res.ok) throw new Error(await errorOf(res, 'Could not upload the logo.'))
-      const data = (await res.json()) as { logoUrl?: string | null }
-      setLogoUrl(data.logoUrl ?? null)
+      const res = await uploadWithProgress<{ logoUrl?: string | null; error?: string }>(`${apiBase}/logo`, body, {
+        onProgress: setLogoProgress,
+      })
+      if (!res.ok) throw new Error(res.data?.error ?? 'Could not upload the logo.')
+      setLogoUrl(res.data?.logoUrl ?? null)
       setNotice('Logo saved.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not upload the logo.')
     } finally {
+      setLogoProgress(null)
       setLogoBusy(false)
     }
   }
@@ -261,6 +267,7 @@ export default function ReportSettingsClient({
                   )}
                 </div>
               )}
+              {logoProgress !== null && <UploadProgress className="max-w-xs" label="Uploading logo" fraction={logoProgress} />}
               <input
                 ref={fileInput}
                 type="file"

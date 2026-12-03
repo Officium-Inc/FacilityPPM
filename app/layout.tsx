@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import TopProgressBar from '@/components/progress/TopProgressBar'
 import './globals.css'
 
 export const metadata: Metadata = {
@@ -13,7 +14,10 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body className="antialiased">{children}</body>
+      <body className="antialiased">
+        <TopProgressBar />
+        {children}
+      </body>
     </html>
   )
 }

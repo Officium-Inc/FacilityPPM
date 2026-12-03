@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { Info, Lock } from 'lucide-react'
 import Modal from '@/components/ui/Modal'
 import {
@@ -60,7 +60,7 @@ export default function RoleEditor({ slug, mode, roles, actor, onClose }: Props)
 }
 
 function RoleEditorForm({ slug, mode, roles, actor, onClose }: Props & { mode: EditorMode }) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const initial = mode.kind === 'create' ? mode.from : mode.role
   const isCreate = mode.kind === 'create'
   const readOnly = mode.kind === 'view'

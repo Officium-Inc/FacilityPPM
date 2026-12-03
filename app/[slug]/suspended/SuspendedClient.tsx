@@ -1,6 +1,6 @@
 'use client'
 
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { createClient } from '@/lib/supabase/client'
 import Link from 'next/link'
 
@@ -18,7 +18,7 @@ interface Props {
 }
 
 export default function SuspendedClient({ propertyName, slug, isLoggedIn, otherProperties }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
 
   async function handleSignOut() {
     const supabase = createClient()

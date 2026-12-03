@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import type { ChecklistItem } from '@/types'
 import { XCircle } from 'lucide-react'
 
@@ -12,7 +12,7 @@ interface RejectPanelProps {
 }
 
 export default function RejectPanel({ endpoint, rejectedHref, checklist }: RejectPanelProps) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [flagged, setFlagged] = useState<string[]>([])

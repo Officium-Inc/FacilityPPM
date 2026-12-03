@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { ArrowLeft, Copy, Eye, Lock, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import RoleEditor, { type EditorMode } from './RoleEditor'
@@ -23,7 +23,7 @@ interface Props {
 
 /** Settings → Roles & Permissions: the property's roles, their portal, work type, members and permissions. */
 export default function RolesClient({ slug, roles, actor, canManageRoles }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [editor, setEditor] = useState<EditorMode | null>(null)
   const [deleting, setDeleting] = useState<RoleRow | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)

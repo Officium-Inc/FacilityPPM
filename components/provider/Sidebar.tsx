@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { Activity, Building2, Landmark, LogOut, Menu, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { createClient } from '@/lib/supabase/client'
@@ -15,7 +16,7 @@ const nav = [
 
 export default function ProviderSidebar() {
   const pathname = usePathname()
-  const router = useRouter()
+  const router = useProgressRouter()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
 

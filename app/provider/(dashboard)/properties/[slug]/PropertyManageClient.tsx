@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import Link from 'next/link'
 import PropertyActivityPanel from '@/components/provider/PropertyActivityPanel'
 import { describeAuditEntry, LICENSE_HISTORY_ACTIONS } from '@/lib/provider/audit-labels'
@@ -58,7 +58,7 @@ function Msg({ msg }: { msg: { type: 'success' | 'error'; text: string } }) {
 }
 
 export default function PropertyManageClient({ property, organization, engineers, roles, stats, invitations: initInvites, account, activity }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [tab, setTab] = useState<Tab>('overview')
   const [propertyType, setPropertyType] = useState(isPropertyType(property.property_type) ? property.property_type : 'commercial')
   const licenseHistory = activity.audit.filter((entry) => LICENSE_HISTORY_ACTIONS.has(entry.action))

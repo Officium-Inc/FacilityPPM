@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import type { WorkOrderCosting } from '@/types'
 import { formatQtyUnit, lineItemTotal, providedByLabel } from '@/lib/costing'
 import SignaturePad from '@/components/sign-off/SignaturePad'
@@ -25,7 +25,7 @@ function withAction(href: string, action: string) {
 }
 
 export default function CostingApprovalPage({ endpoint, successHref, woNumber, propertyName, costing, embedded, defaultName }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [view, setView] = useState<'review' | 'approve' | 'reject'>('review')
   const [name, setName] = useState(defaultName ?? '')
   const [signature, setSignature] = useState<string | null>(null)

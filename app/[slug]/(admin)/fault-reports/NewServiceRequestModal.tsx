@@ -1,7 +1,7 @@
 'use client'
 
 import { useId, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { AlertTriangle, Plus } from 'lucide-react'
 import Modal from '@/components/ui/Modal'
 import { cn } from '@/lib/utils'
@@ -45,7 +45,7 @@ export default function NewServiceRequestModal({
   triggerLabel = 'New Service Report',
   variant = 'primary',
 }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const formId = useId()
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)

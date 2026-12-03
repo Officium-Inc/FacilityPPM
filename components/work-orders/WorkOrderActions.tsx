@@ -1,8 +1,10 @@
 ﻿'use client'
 
 import { useId, useRef, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import Modal from '@/components/ui/Modal'
+import UploadProgress from '@/components/ui/UploadProgress'
+import { uploadWithProgress } from '@/lib/progress/upload'
 import type { WorkOrder, Priority, ProvidedBy, CostingLineItem, WorkOrderCosting, WorkOrderCompletionEvidence } from '@/types'
 import { Send, RefreshCw, ClipboardCheck, UserCheck, Paperclip, X, Ban, Plus, Calculator, Check, Undo2 } from 'lucide-react'
 import { cn, formatPHT } from '@/lib/utils'
@@ -86,7 +88,7 @@ function uploadKindLabel(url: string) {
 
 /** The action form of the current workflow step, shown inside the current step's card. */
 export default function WorkOrderActions({ workOrder, inspectors = [], executors = [], approvers = [], slug: _slug, permissions, existingCosting = null, existingEvidence = null, jobSummary = {} }: WorkOrderActionsProps) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const formId = useId()
   /** The API path of the request in flight; every action is disabled meanwhile. */
   const [pending, setPending] = useState<string | null>(null)
@@ -129,6 +131,7 @@ export default function WorkOrderActions({ workOrder, inspectors = [], executors
     ...(existingEvidence?.supporting_doc_urls ?? []),
   ])
   const [uploadLoading, setUploadLoading] = useState(false)
+  const [uploadProgress, setUploadProgress] = useState<{ label: string; fraction: number } | null>(null)
 
   const [verifyNotes, setVerifyNotes] = useState('')
   const [verifyNoteError, setVerifyNoteError] = useState<string | null>(null)
@@ -159,14 +162,25 @@ export default function WorkOrderActions({ workOrder, inspectors = [], executors
     if (!files.length) return
     setUploadLoading(true)
     const urls: string[] = []
-    for (const file of files) {
+    const failed: string[] = []
+    for (const [index, file] of files.entries()) {
       const fd = new FormData()
       fd.append('file', file)
-      const res = await fetch(api('upload'), { method: 'POST', body: fd })
-      const data = await res.json()
-      if (res.ok && data.url) urls.push(data.url)
+      const label = files.length > 1 ? `Uploading file ${index + 1} of ${files.length}` : `Uploading ${file.name}`
+      setUploadProgress({ label, fraction: 0 })
+      try {
+        const res = await uploadWithProgress<{ url?: string }>(api('upload'), fd, {
+          onProgress: (fraction) => setUploadProgress({ label, fraction }),
+        })
+        if (res.ok && res.data?.url) urls.push(res.data.url)
+        else failed.push(file.name)
+      } catch {
+        failed.push(file.name)
+      }
     }
     setUploadedPhotoUrls(prev => [...prev, ...urls])
+    if (failed.length) setMessage({ type: 'error', text: `Could not upload ${failed.join(', ')}.` })
+    setUploadProgress(null)
     setUploadLoading(false)
     e.target.value = ''
   }
@@ -787,6 +801,9 @@ export default function WorkOrderActions({ workOrder, inspectors = [], executors
               {uploadLoading ? 'Uploading…' : 'Attach files'}
               <input type="file" multiple accept="image/*,video/*,application/pdf" onChange={handleFileUpload} className="sr-only" disabled={uploadLoading} />
             </label>
+            {uploadProgress && (
+              <UploadProgress className="mt-2 max-w-xs" label={uploadProgress.label} fraction={uploadProgress.fraction} />
+            )}
             {uploadedPhotoUrls.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-2">
                 {uploadedPhotoUrls.map((url, i) => (

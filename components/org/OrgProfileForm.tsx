@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { Building2, Save } from 'lucide-react'
 
 export interface OrgProfileValues {
@@ -38,7 +38,7 @@ const INPUT = 'w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:
 
 /** The organization profile (name and contact details). */
 export default function OrgProfileForm({ endpoint, organization, slug, canEdit }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [values, setValues] = useState<OrgProfileValues>(organization)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)

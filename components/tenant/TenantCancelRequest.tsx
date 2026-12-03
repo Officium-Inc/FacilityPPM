@@ -1,12 +1,12 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { Ban } from 'lucide-react'
 
 /** Lets a tenant withdraw their company's request before the inspection starts (D9). */
 export default function TenantCancelRequest({ workOrderId }: { workOrderId: string }) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [loading, setLoading] = useState(false)

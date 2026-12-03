@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import Link from 'next/link'
 import { Ban, RotateCcw } from 'lucide-react'
 import StatusBadge from '@/components/work-orders/StatusBadge'
@@ -30,7 +30,7 @@ interface Props {
 }
 
 export default function WaivedOrdersClient({ workOrders, slug, canWaive }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [loading, setLoading] = useState<string | null>(null)
   const [waivedMap, setWaivedMap] = useState<Record<string, { waived: boolean; reason?: string; by?: string; at?: string }>>(() =>
     Object.fromEntries(

@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { Save } from 'lucide-react'
 import type { Property } from '@/types'
 
@@ -14,7 +14,7 @@ interface Props {
 }
 
 export default function CompanyProfileClient({ property, canManage }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [form, setForm] = useState({
     name: property.name ?? '',
     legal_name: property.legal_name ?? '',

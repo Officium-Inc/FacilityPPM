@@ -2,7 +2,7 @@
 
 import { Fragment, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { Plus, X, Pencil, Trash2, Mail, Clock, XCircle, ShieldCheck } from 'lucide-react'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import { formatRoleName } from '@/lib/roles'
@@ -61,7 +61,7 @@ function WorkTypeBadge({ role }: { role: PropertyRole | undefined }) {
 }
 
 export default function EngineersClient({ slug, engineers, roles, invitations: initialInvitations, canManageMembers, actor, companies }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const roleById = useMemo(() => new Map(roles.map((role) => [role.id, role])), [roles])
   // Roles this user may give: escalation rule (only roles with less access than their own; Administrators: all)
   const assignable = useMemo(() => roles.filter((role) => canAssignRole(actor, role)), [roles, actor])

@@ -1,14 +1,15 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { createClient } from '@/lib/supabase/client'
 import { Eye, EyeOff } from 'lucide-react'
 
 type Mode = 'login' | 'forgot'
 
 export default function LoginForm() {
-  const router = useRouter()
+  const router = useProgressRouter()
   const searchParams = useSearchParams()
   const passwordReset = searchParams.get('reset') === '1'
   const deactivated = searchParams.get('reason') === 'deactivated'

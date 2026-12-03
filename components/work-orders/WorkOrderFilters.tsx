@@ -1,6 +1,7 @@
 'use client'
 
-import { useRouter, usePathname, useSearchParams } from 'next/navigation'
+import { usePathname, useSearchParams } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { useCallback, useTransition } from 'react'
 import { Search, X } from 'lucide-react'
 
@@ -50,7 +51,7 @@ export default function WorkOrderFilters({
   /** Tenant companies of the property; adds a company filter when present. */
   companies?: Array<{ id: string; name: string }>
 }) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const [, startTransition] = useTransition()

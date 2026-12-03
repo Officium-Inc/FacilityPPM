@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { Shield } from 'lucide-react'
 import LicenseBadge from '@/components/provider/LicenseBadge'
 import { LICENSE_STATUSES, licenseDateInput, licenseState } from '@/lib/provider/license'
@@ -21,7 +21,7 @@ interface Props {
 
 /** The organization's license (D29): status and expiry (add, renew, suspend) with its audit-logged history (D17). */
 export default function LicensePanel({ endpoint, licenseStatus, licenseExpiresAt, terminated, audit }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [status, setStatus] = useState<LicenseStatus>(licenseStatus)
   const [expiresOn, setExpiresOn] = useState(licenseDateInput(licenseExpiresAt))
   const [loading, setLoading] = useState(false)

@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { Save, KeyRound } from 'lucide-react'
 
 interface Props {
@@ -14,7 +14,7 @@ interface Props {
 }
 
 export default function ProfileClient({ slug, fullName, email, phone, roleName }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [name, setName] = useState(fullName)
   const [phoneValue, setPhoneValue] = useState(phone)
   const [newPassword, setNewPassword] = useState('')

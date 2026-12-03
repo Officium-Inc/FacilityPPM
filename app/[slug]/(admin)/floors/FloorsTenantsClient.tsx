@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { ArrowDown, ArrowUp, Building2, Layers, Link2, Pencil, Plus, Trash2, UserPlus, Users, X } from 'lucide-react'
 import type { CompanyWithFloors, FloorWithTenant } from '@/lib/floors'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
@@ -49,7 +49,7 @@ export default function FloorsTenantsClient({
   canManageCompanies,
   canInviteMembers,
 }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [busy, setBusy] = useState<string | null>(null)
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)

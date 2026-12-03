@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { Plus, X } from 'lucide-react'
 
 interface Building { id: string; name: string; site_name: string }
@@ -26,7 +26,7 @@ interface Props {
 const EMPTY = { building_id: '', name: '', category: '', make: '', model: '', serial_no: '', location: '' }
 
 export default function AssetsClient({ slug, assets, buildings, canManage }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [showAdd, setShowAdd] = useState(false)
   const [form, setForm] = useState(EMPTY)
   const [error, setError] = useState<string | null>(null)

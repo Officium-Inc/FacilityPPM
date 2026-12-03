@@ -1,7 +1,7 @@
 'use client'
 
 import { useId, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { Plus } from 'lucide-react'
 import Modal from '@/components/ui/Modal'
 
@@ -27,7 +27,7 @@ const INPUT = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:
 const LABEL = 'block text-sm font-medium text-gray-700 mb-1'
 
 export default function NewWorkOrderModal({ slug, schedules, engineers }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const formId = useId()
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)

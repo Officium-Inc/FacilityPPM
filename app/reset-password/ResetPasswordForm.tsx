@@ -1,14 +1,15 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { createClient } from '@/lib/supabase/client'
 import { Eye, EyeOff } from 'lucide-react'
 
 type Step = 'request' | 'verify'
 
 export default function ResetPasswordForm() {
-  const router = useRouter()
+  const router = useProgressRouter()
   const searchParams = useSearchParams()
   const [step, setStep] = useState<Step>(
     searchParams.get('step') === 'verify' ? 'verify' : 'request'

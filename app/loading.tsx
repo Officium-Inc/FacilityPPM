@@ -1,5 +1,5 @@
-import LoadingState from '@/components/layout/LoadingState'
+import { BlankPageSkeleton } from '@/components/layout/PageSkeletons'
 
 export default function Loading() {
-  return <LoadingState fullScreen />
+  return <BlankPageSkeleton label="Loading Tenant360…" />
 }

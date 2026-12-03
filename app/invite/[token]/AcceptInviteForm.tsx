@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 
 interface Props {
   token: string
@@ -14,7 +14,7 @@ interface Props {
 }
 
 export default function AcceptInviteForm({ token, email, propertyName, scope = 'property', invitedName, isExistingUser }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const isOrganization = scope === 'organization'
   const [fullName, setFullName] = useState(invitedName ?? '')
   const [password, setPassword] = useState('')

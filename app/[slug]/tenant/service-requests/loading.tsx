@@ -1,11 +1,5 @@
-import LoadingState from '@/components/layout/LoadingState'
+import { ListSkeleton } from '@/components/layout/PageSkeletons'
 
 export default function TenantServiceRequestsLoading() {
-  return (
-    <LoadingState
-      title="Loading service reports"
-      message="Fetching your reports and approvals..."
-      className="min-h-[calc(100dvh-7rem)]"
-    />
-  )
+  return <ListSkeleton label="Loading service reports…" />
 }

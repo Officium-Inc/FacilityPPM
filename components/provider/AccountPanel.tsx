@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import { Power, RotateCcw } from 'lucide-react'
 import { formatPHT } from '@/lib/utils'
 
@@ -17,7 +17,7 @@ interface Props {
 
 /** Terminate (reversible) or reactivate an organization and every property account in it (D23, D29). */
 export default function AccountPanel({ endpoint, organizationName, propertyCount, terminated, terminatedAt, reason }: Props) {
-  const router = useRouter()
+  const router = useProgressRouter()
   const [terminateReason, setTerminateReason] = useState('')
   const [confirmName, setConfirmName] = useState('')
   const [licenseStatus, setLicenseStatus] = useState<'active' | 'trial'>('active')
