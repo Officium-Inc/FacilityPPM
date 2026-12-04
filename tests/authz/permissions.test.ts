@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { PERMISSION_KEYS, PORTAL_ACTIONS, type Permissions } from '@/lib/authz/catalog'
 import {
@@ -13,6 +11,7 @@ import {
 } from '@/lib/authz/permissions'
 import { applyWorkOrderScope } from '@/lib/authz/records'
 import { ROLE_TEMPLATES, SYSTEM_ROLE_KEYS, type SystemRoleKey } from '@/lib/authz/templates'
+import { seededTemplates } from '../helpers/migrations'
 
 /**
  * Expected matrix for the default roles, row by row from
@@ -49,22 +48,15 @@ const MATRIX: Record<Action, { provider: boolean } & Record<SystemRoleKey, Cell>
   'workRequest.waivedList': { provider: true, admin: 'P', property_manager: 'P', head_engineer: '-', service_group: '-', tenant: '-' },
   'workRequest.approve': { provider: false, admin: '-', property_manager: '-', head_engineer: '-', service_group: '-', tenant: 'C' },
   'workRequest.comment': { provider: false, admin: 'P', property_manager: 'P', head_engineer: 'P', service_group: 'A', tenant: 'C' },
+  // Announcements (030, D35)
+  'announcements.view': { provider: true, admin: 'P', property_manager: 'P', head_engineer: 'P', service_group: '-', tenant: 'C' },
+  'announcements.manage': { provider: false, admin: 'P', property_manager: 'P', head_engineer: '-', service_group: '-', tenant: '-' },
+  'announcements.engage': { provider: false, admin: 'P', property_manager: 'P', head_engineer: '-', service_group: '-', tenant: 'C' },
+  'announcements.moderate': { provider: false, admin: 'P', property_manager: 'P', head_engineer: '-', service_group: '-', tenant: '-' },
 }
 
 const PROPERTY = 'prop-1'
 const OTHER_PROPERTY = 'prop-2'
-
-/** The SQL seed of migration 026 (TEMPLATES:BEGIN/END): system key → grants. */
-function seededTemplates(): Record<string, Permissions> {
-  const sql = readFileSync(join(process.cwd(), 'supabase/migrations/026_property_roles.sql'), 'utf8')
-  const block = sql.slice(sql.indexOf('-- TEMPLATES:BEGIN'), sql.indexOf('-- TEMPLATES:END'))
-  const grants: Record<string, Record<string, string>> = {}
-  for (const match of block.matchAll(/\('(\w+)', '([\w.]+)', '(\w+)'\)/g)) {
-    const [, key, permission, scope] = match
-    grants[key] = { ...(grants[key] ?? {}), [permission]: scope }
-  }
-  return grants as Record<string, Permissions>
-}
 
 type MemberOverrides = Partial<Omit<MemberActorLike, 'kind'>>
 
@@ -91,7 +83,7 @@ describe('permission matrix of the default roles', () => {
     expect(Object.keys(MATRIX).sort()).toEqual([...PERMISSION_KEYS, ...PORTAL_ACTIONS].sort())
   })
 
-  it('the SQL seed of migration 026 grants exactly the templates', () => {
+  it('the latest SQL seed of the default roles grants exactly the templates', () => {
     const seeded = seededTemplates()
     for (const key of SYSTEM_ROLE_KEYS) {
       if (ROLE_TEMPLATES[key].locked) {

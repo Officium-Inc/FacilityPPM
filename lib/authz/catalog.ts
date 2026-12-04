@@ -1,9 +1,10 @@
 /**
  * The permission catalog (D32): every permission a property role can be granted. Pure and client-safe.
  *
- * Mirrored in SQL by `permission_keys` (supabase/migrations/026_property_roles.sql, block CATALOG:BEGIN/END);
- * tests/authz/catalog.test.ts keeps the two in sync. A new module needs: a key here, a row in a new migration's
- * `permission_keys` upsert (the Administrator role gets it automatically) and a matching test update.
+ * Mirrored in SQL by `permission_keys` (the CATALOG:BEGIN/END blocks of supabase/migrations/026_property_roles.sql
+ * and later migrations, e.g. 030_announcements.sql); tests/authz/catalog.test.ts keeps them in sync. A new module
+ * needs: a key here, a CATALOG block in a new migration (the Administrator role gets it automatically), the default
+ * grants in templates.ts plus that migration's TEMPLATES (full list) and BACKFILL (new rows only) blocks.
  */
 
 /** How far a permission reaches inside its property. */
@@ -38,6 +39,7 @@ export const MODULES = [
   { key: 'maintenance', label: 'Maintenance (assets, schedules, reports)' },
   { key: 'people', label: 'Members & roles' },
   { key: 'property', label: 'Property settings' },
+  { key: 'communications', label: 'Announcements' },
 ] as const
 
 export type ModuleKey = (typeof MODULES)[number]['key']
@@ -143,6 +145,27 @@ const CATALOG = {
   'property.integrations.manage': {
     module: 'property', label: 'Manage integrations', description: 'Connect Monday.com and manage API keys',
     portals: ['staff'], scopes: ['property'], provider: false,
+  },
+
+  // Announcements (D35)
+  'announcements.view': {
+    module: 'communications', label: 'View announcements',
+    description: 'Staff: every announcement with its audience and readership. Tenants: the announcements for their company (Home)',
+    portals: ['staff', 'tenant'], scopes: ['property', 'company'], provider: true,
+  },
+  'announcements.manage': {
+    module: 'communications', label: 'Manage announcements',
+    description: 'Write, publish, schedule, pin and archive announcements, and change the Announcement Settings',
+    portals: ['staff'], scopes: ['property'], provider: false, implies: ['announcements.view'],
+  },
+  'announcements.engage': {
+    module: 'communications', label: 'React and comment',
+    description: 'React to and comment on announcements as the Announcement Settings allow (staff reply as the property)',
+    portals: ['staff', 'tenant'], scopes: ['property', 'company'], provider: false, implies: ['announcements.view'],
+  },
+  'announcements.moderate': {
+    module: 'communications', label: 'Moderate comments', description: 'Hide or remove comments on announcements',
+    portals: ['staff'], scopes: ['property'], provider: false, implies: ['announcements.view'],
   },
 } as const satisfies Record<string, Omit<PermissionDefinition, 'implies'> & { implies?: readonly string[] }>
 

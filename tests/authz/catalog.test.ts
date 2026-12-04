@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   MODULES,
@@ -10,21 +8,10 @@ import {
   scopesFor,
 } from '@/lib/authz/catalog'
 import { ROLE_TEMPLATES, SYSTEM_ROLE_KEYS } from '@/lib/authz/templates'
-
-/** The permission_keys seed of migration 026 (CATALOG:BEGIN/END). */
-function seededCatalog() {
-  const sql = readFileSync(join(process.cwd(), 'supabase/migrations/026_property_roles.sql'), 'utf8')
-  const block = sql.slice(sql.indexOf('-- CATALOG:BEGIN'), sql.indexOf('-- CATALOG:END'))
-  const rows = new Map<string, { module: string; label: string; portals: string[]; scopes: string[] }>()
-  for (const match of block.matchAll(/\('([\w.]+)', '(\w+)', '((?:[^']|'')*)', '\{([^}]*)\}', '\{([^}]*)\}', \d+\)/g)) {
-    const [, key, module, label, portals, scopes] = match
-    rows.set(key, { module, label: label.replace(/''/g, "'"), portals: portals.split(','), scopes: scopes.split(',') })
-  }
-  return rows
-}
+import { seededCatalog } from '../helpers/migrations'
 
 describe('permission catalog', () => {
-  it('matches the permission_keys seed of migration 026 key by key', () => {
+  it('matches the permission_keys seeds of the migrations key by key', () => {
     const seeded = seededCatalog()
     expect([...seeded.keys()].sort()).toEqual([...PERMISSION_KEYS].sort())
     for (const key of PERMISSION_KEYS) {

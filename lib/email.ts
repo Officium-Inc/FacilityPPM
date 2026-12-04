@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer'
+import { escapeHtml, escapeMultiline, safeHref } from '@/lib/html'
 
 function createTransporter() {
   const user = process.env.GMAIL_USER
@@ -36,8 +37,8 @@ export async function sendReceiptEmail({
           <p style="color: #bbf7d0; margin: 4px 0 0;">Tenant360 — Signed Acknowledgement Receipt</p>
         </div>
         <div style="padding: 32px 24px; background: #f9fafb;">
-          <p>Dear ${tenantName},</p>
-          <p>Thank you for signing off on work order <strong>${woNumber}</strong> for <strong>${propertyName}</strong>.</p>
+          <p>Dear ${escapeHtml(tenantName)},</p>
+          <p>Thank you for signing off on work order <strong>${escapeHtml(woNumber)}</strong> for <strong>${escapeHtml(propertyName)}</strong>.</p>
           <p>Please find your tamper-evident acknowledgement receipt attached to this email as a PDF. Keep it for your records.</p>
           <p style="color: #6b7280; font-size: 14px;">If you have any questions or concerns, please contact Tenant360 directly.</p>
         </div>
@@ -85,8 +86,8 @@ export async function sendSignOffEmail({
           <p style="color: #bfdbfe; margin: 4px 0 0;">Tenant360  Maintenance Sign-Off</p>
         </div>
         <div style="padding: 32px 24px; background: #f9fafb;">
-          <p>Dear ${tenantName},</p>
-          <p>Maintenance work order <strong>${woNumber}</strong> for <strong>${propertyName}</strong> has been completed and requires your sign-off.</p>
+          <p>Dear ${escapeHtml(tenantName)},</p>
+          <p>Maintenance work order <strong>${escapeHtml(woNumber)}</strong> for <strong>${escapeHtml(propertyName)}</strong> has been completed and requires your sign-off.</p>
           <p>Please review the completed work and provide your digital signature using the secure link below:</p>
           <div style="text-align: center; margin: 32px 0;">
             <a href="${signOffUrl}" style="background: #2563eb; color: white; padding: 14px 28px; border-radius: 8px; text-decoration: none; font-size: 16px; font-weight: bold;">
@@ -188,7 +189,7 @@ export async function sendCostingApprovalConfirmationEmail({
   notes?: string | null
   approvedAt: string
 }) {
-  const greeting = toName ? `Dear ${toName},` : 'Dear Tenant,'
+  const greeting = toName ? `Dear ${escapeHtml(toName)},` : 'Dear Tenant,'
   const fmt = (n: number) => `₱${n.toLocaleString('en-PH', { minimumFractionDigits: 2 })}`
   const dateStr = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Manila',
@@ -212,7 +213,7 @@ export async function sendCostingApprovalConfirmationEmail({
         </div>
         <div style="padding: 32px 24px; background: #f9fafb;">
           <p>${greeting}</p>
-          <p>You have approved the cost estimate for work order <strong>${woNumber}</strong> at <strong>${propertyName}</strong> on <strong>${dateStr} (PHT)</strong>.</p>
+          <p>You have approved the cost estimate for work order <strong>${escapeHtml(woNumber)}</strong> at <strong>${escapeHtml(propertyName)}</strong> on <strong>${dateStr} (PHT)</strong>.</p>
           <p>Below is your approved cost breakdown for your records:</p>
           <table style="width:100%; border-collapse: collapse; margin: 20px 0; font-size: 14px;">
             <tr style="background: #f3f4f6;">
@@ -232,7 +233,7 @@ export async function sendCostingApprovalConfirmationEmail({
               <td style="padding: 10px 12px; border: 1px solid #e5e7eb; background: #f0fdf4; text-align: right; color: #15803d;">${fmt(grandTotal)}</td>
             </tr>
           </table>
-          ${notes ? `<p style="color: #6b7280; font-size: 14px;"><em>Notes: ${notes}</em></p>` : ''}
+          ${notes ? `<p style="color: #6b7280; font-size: 14px;"><em>Notes: ${escapeHtml(notes)}</em></p>` : ''}
           <p style="color: #6b7280; font-size: 14px;">Work on your request will now proceed. You will be notified again when the work is complete and requires your sign-off.</p>
           <p style="color: #6b7280; font-size: 14px;">If you have any questions, please contact Tenant360 directly.</p>
         </div>
@@ -273,13 +274,13 @@ export async function sendMentionEmail({
           <p style="color: #bfdbfe; margin: 4px 0 0;">Tenant360 — You were mentioned</p>
         </div>
         <div style="padding: 32px 24px; background: #f9fafb;">
-          <p>Hi <strong>${toName}</strong>,</p>
-          <p><strong>${fromName}</strong> mentioned you in a comment on work order <strong>${woNumber}</strong> (${propertyName}):</p>
+          <p>Hi <strong>${escapeHtml(toName)}</strong>,</p>
+          <p><strong>${escapeHtml(fromName)}</strong> mentioned you in a comment on work order <strong>${escapeHtml(woNumber)}</strong> (${escapeHtml(propertyName)}):</p>
           <div style="background: white; border-left: 4px solid #2563eb; padding: 12px 16px; margin: 20px 0; border-radius: 0 8px 8px 0;">
-            <p style="margin: 0; color: #374151; font-size: 15px;">${message.replace(/\n/g, '<br>')}</p>
+            <p style="margin: 0; color: #374151; font-size: 15px;">${escapeMultiline(message)}</p>
           </div>
           <div style="text-align: center; margin: 32px 0;">
-            <a href="${woLink}" style="background: #2563eb; color: white; padding: 14px 28px; border-radius: 8px; text-decoration: none; font-size: 16px; font-weight: bold;">
+            <a href="${safeHref(woLink)}" style="background: #2563eb; color: white; padding: 14px 28px; border-radius: 8px; text-decoration: none; font-size: 16px; font-weight: bold;">
               View Work Order
             </a>
           </div>
@@ -311,7 +312,7 @@ export async function sendCostingApprovalEmail({
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? '').replace(/\/$/, '')
   if (!appUrl) throw new Error('NEXT_PUBLIC_APP_URL is not set')
   const approvalUrl = `${appUrl}/costing-approval/${token}`
-  const greeting = toName ? `Dear ${toName},` : 'Dear Tenant,'
+  const greeting = toName ? `Dear ${escapeHtml(toName)},` : 'Dear Tenant,'
 
   const transporter = createTransporter()
   await transporter.sendMail({
@@ -326,7 +327,7 @@ export async function sendCostingApprovalEmail({
         </div>
         <div style="padding: 32px 24px; background: #f9fafb;">
           <p>${greeting}</p>
-          <p>A cost estimate has been prepared for work order <strong>${woNumber}</strong> at <strong>${propertyName}</strong>.</p>
+          <p>A cost estimate has been prepared for work order <strong>${escapeHtml(woNumber)}</strong> at <strong>${escapeHtml(propertyName)}</strong>.</p>
           <p>The total estimated cost is <strong>‚${grandTotal.toLocaleString('en-PH', { minimumFractionDigits: 2 })}</strong>. Please review the full breakdown and approve or reject using the link below.</p>
           <div style="text-align: center; margin: 32px 0;">
             <a href="${approvalUrl}" style="background: #16a34a; color: white; padding: 14px 28px; border-radius: 8px; text-decoration: none; font-size: 16px; font-weight: bold;">
@@ -342,14 +343,6 @@ export async function sendCostingApprovalEmail({
       </div>
     `,
   })
-}
-
-function escapeHtml(value: string) {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
 }
 
 export async function sendCancellationEmail({

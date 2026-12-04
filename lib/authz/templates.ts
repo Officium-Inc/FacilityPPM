@@ -77,6 +77,10 @@ export const ROLE_TEMPLATES: Record<SystemRoleKey, RoleTemplate> = {
       'workRequest.waive': 'property',
       'workRequest.waivedList': 'property',
       'workRequest.comment': 'property',
+      'announcements.view': 'property',
+      'announcements.manage': 'property',
+      'announcements.engage': 'property',
+      'announcements.moderate': 'property',
     },
   },
   head_engineer: {
@@ -99,6 +103,7 @@ export const ROLE_TEMPLATES: Record<SystemRoleKey, RoleTemplate> = {
       'workRequest.execute': 'property',
       'workRequest.cancel': 'property',
       'workRequest.comment': 'property',
+      'announcements.view': 'property',
     },
   },
   service_group: {
@@ -128,6 +133,8 @@ export const ROLE_TEMPLATES: Record<SystemRoleKey, RoleTemplate> = {
       'workRequest.cancel': 'company',
       'workRequest.approve': 'company',
       'workRequest.comment': 'company',
+      'announcements.view': 'company',
+      'announcements.engage': 'company',
     },
   },
 }
