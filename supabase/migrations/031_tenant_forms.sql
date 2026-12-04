@@ -277,7 +277,8 @@ create table if not exists public.form_submissions (
   seen_by_name        text check (seen_by_name is null or char_length(seen_by_name) <= 120),
   created_at          timestamptz not null default now(),
   updated_at          timestamptz not null default now(),
-  constraint form_submissions_revision_check check (status in ('draft', 'cancelled') or revision >= 1),
+  -- Named so it does not clash with the column check on revision (Postgres names that form_submissions_revision_check)
+  constraint form_submissions_submitted_revision check (status in ('draft', 'cancelled') or revision >= 1),
   constraint form_submissions_remarks_check
     check (status not in ('returned', 'rejected') or char_length(trim(coalesce(decision_remarks, ''))) > 0),
   constraint form_submissions_control_unique unique (template_id, control_no),
