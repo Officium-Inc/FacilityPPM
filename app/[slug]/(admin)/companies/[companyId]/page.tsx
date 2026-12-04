@@ -1,13 +1,15 @@
 import { notFound } from 'next/navigation'
 import { requirePage } from '@/lib/authz/guard'
 import { can } from '@/lib/authz/permissions'
-import { applyWorkOrderScope } from '@/lib/authz/records'
+import { applySubmissionScope, applyWorkOrderScope } from '@/lib/authz/records'
+import { loadTemplateNames } from '@/lib/forms/server'
+import { isOverdue, type FormStatus } from '@/lib/forms/status'
 import { companySetupStatus } from '@/lib/company-profile'
 import { loadCompanyProfile } from '@/lib/company-profile-server'
 import { describeAuditEntry } from '@/lib/provider/audit-labels'
 import { formatPHT, formatPHTDateTime } from '@/lib/utils'
 import type { WorkOrderStatus } from '@/types'
-import CompanyDetailClient, { type CompanyActivity, type CompanyMember, type CompanyOccupancy, type CompanyRequest } from './CompanyDetailClient'
+import CompanyDetailClient, { type CompanyActivity, type CompanyForm, type CompanyMember, type CompanyOccupancy, type CompanyRequest } from './CompanyDetailClient'
 
 interface Props {
   params: Promise<{ slug: string; companyId: string }>
@@ -18,6 +20,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // A plain string (not a literal type) keeps supabase-js from inferring the row shape at compile time
 const REQUEST_COLUMNS: string =
   'id, wo_number, status, type, created_at, floors(label), work_order_reports!work_order_reports_work_order_id_fkey(fault_description)'
+
+const FORM_COLUMNS: string = 'id, template_id, status, control_no, submitted_at, due_at, updated_at'
 
 function one<T>(value: T | T[] | null | undefined): T | null {
   return Array.isArray(value) ? value[0] ?? null : value ?? null
@@ -48,7 +52,14 @@ export default async function CompanyPage({ params }: Props) {
     ? scopedRequests.not('status', 'in', '(completed,cancelled)').order('created_at', { ascending: false }).limit(25)
     : null
 
-  const [{ data: occupancyRows }, { data: memberRows }, requests, { data: auditRows }] = await Promise.all([
+  // The company's forms the viewer may see (D38: never the company's unsent drafts)
+  const canViewForms = can(actor, 'forms.view')
+  const formsScoped = canViewForms
+    ? applySubmissionScope(service.from('form_submissions').select(FORM_COLUMNS).eq('property_id', property.id).eq('company_id', companyId), actor)
+    : null
+  const formsQuery = formsScoped ? formsScoped.order('updated_at', { ascending: false }).limit(15) : null
+
+  const [{ data: occupancyRows }, { data: memberRows }, requests, { data: auditRows }, { data: formRows }] = await Promise.all([
     service
       .from('floor_occupancies')
       .select('id, starts_on, ends_on, floors(label)')
@@ -72,6 +83,7 @@ export default async function CompanyPage({ params }: Props) {
           .order('created_at', { ascending: false })
           .limit(20)
       : Promise.resolve({ data: [] as unknown[] }),
+    formsQuery ?? Promise.resolve({ data: [] as unknown[] }),
   ])
 
   const occupancies: CompanyOccupancy[] = (occupancyRows ?? []).map((row) => ({
@@ -121,6 +133,17 @@ export default async function CompanyPage({ params }: Props) {
       at: formatPHTDateTime(row.created_at),
     }))
 
+  const formList = (formRows ?? []) as unknown as Array<{ id: string; template_id: string; status: FormStatus; control_no: string | null; submitted_at: string | null; due_at: string | null; updated_at: string }>
+  const formNames = await loadTemplateNames(service, formList.map((row) => row.template_id))
+  const forms: CompanyForm[] = formList.map((row) => ({
+    id: row.id,
+    name: formNames.get(row.template_id) ?? 'Form',
+    status: row.status,
+    controlNo: row.control_no,
+    date: formatPHT(row.submitted_at ?? row.updated_at),
+    overdue: isOverdue(row),
+  }))
+
   const status = companySetupStatus(company, contacts)
 
   return (
@@ -135,6 +158,7 @@ export default async function CompanyPage({ params }: Props) {
       linkable={linkable}
       activeRequests={canViewRequests ? activeRequests : null}
       activity={canViewAudit ? activity : null}
+      forms={canViewForms ? forms : null}
       canManage={can(actor, 'companies.manage')}
       canInvite={can(actor, 'members.manage')}
     />

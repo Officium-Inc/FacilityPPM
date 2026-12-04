@@ -11,6 +11,7 @@ import {
   ClipboardCheck,
   ClipboardList,
   Clock,
+  FileSignature,
   Home,
   Menu,
   Settings,
@@ -24,9 +25,12 @@ type NavItem = ChildItem & { children?: ChildItem[] }
 export default function TenantSidebar({
   slug,
   propertyName,
+  showForms = false,
 }: {
   slug: string
   propertyName: string
+  /** forms.view: the Forms module (D38). */
+  showForms?: boolean
 }) {
   const pathname = usePathname()
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -47,9 +51,10 @@ export default function TenantSidebar({
         { href: `${base}/service-requests/cancelled`, label: 'Cancelled', icon: Ban },
       ],
     },
+    ...(showForms ? [{ href: `${base}/forms`, label: 'Forms', icon: FileSignature }] : []),
     { href: `${base}/company`, label: 'My Company', icon: Building2 },
     { href: `${base}/settings`, label: 'Settings', icon: Settings },
-  ], [base])
+  ], [base, showForms])
 
   useEffect(() => {
     setMobileOpen(false)

@@ -9,7 +9,8 @@
     "lint": "next lint",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "audit:tenant": "node .github/skills/facilityppm-tenant-isolation/scripts/audit-tenant-isolation.mjs --strict"
+    "audit:tenant": "node .github/skills/facilityppm-tenant-isolation/scripts/audit-tenant-isolation.mjs --strict",
+    "forms:pdf": "vitest run --config vitest.forms.config.mts"
   },
   "dependencies": {
     "@react-pdf/renderer": "^4.3.0",

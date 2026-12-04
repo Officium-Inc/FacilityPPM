@@ -81,6 +81,10 @@ export const ROLE_TEMPLATES: Record<SystemRoleKey, RoleTemplate> = {
       'announcements.manage': 'property',
       'announcements.engage': 'property',
       'announcements.moderate': 'property',
+      'forms.view': 'property',
+      'forms.request': 'property',
+      'forms.review': 'property',
+      'forms.manage': 'property',
     },
   },
   head_engineer: {
@@ -104,6 +108,9 @@ export const ROLE_TEMPLATES: Record<SystemRoleKey, RoleTemplate> = {
       'workRequest.cancel': 'property',
       'workRequest.comment': 'property',
       'announcements.view': 'property',
+      'forms.view': 'property',
+      'forms.request': 'property',
+      'forms.review': 'property',
     },
   },
   service_group: {
@@ -118,6 +125,8 @@ export const ROLE_TEMPLATES: Record<SystemRoleKey, RoleTemplate> = {
       'workRequest.inspect': 'assigned',
       'workRequest.execute': 'assigned',
       'workRequest.comment': 'assigned',
+      'forms.view': 'assigned',
+      'forms.request': 'assigned',
     },
   },
   tenant: {
@@ -135,6 +144,8 @@ export const ROLE_TEMPLATES: Record<SystemRoleKey, RoleTemplate> = {
       'workRequest.comment': 'company',
       'announcements.view': 'company',
       'announcements.engage': 'company',
+      'forms.view': 'company',
+      'forms.submit': 'company',
     },
   },
 }

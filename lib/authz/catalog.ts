@@ -10,7 +10,7 @@
 /** How far a permission reaches inside its property. */
 export type Scope =
   | 'property' // any record of the property
-  | 'assigned' // work orders assigned to the member (work_orders.engineer_id)
+  | 'assigned' // work orders assigned to the member (work_orders.engineer_id); forms they review or requested (D38)
   | 'company' // records of the tenant's own company
 
 export type Portal = 'staff' | 'tenant'
@@ -40,6 +40,7 @@ export const MODULES = [
   { key: 'people', label: 'Members & roles' },
   { key: 'property', label: 'Property settings' },
   { key: 'communications', label: 'Announcements' },
+  { key: 'forms', label: 'Tenant forms' },
 ] as const
 
 export type ModuleKey = (typeof MODULES)[number]['key']
@@ -166,6 +167,29 @@ const CATALOG = {
   'announcements.moderate': {
     module: 'communications', label: 'Moderate comments', description: 'Hide or remove comments on announcements',
     portals: ['staff'], scopes: ['property'], provider: false, implies: ['announcements.view'],
+  },
+
+  // Tenant forms (D38)
+  'forms.view': {
+    module: 'forms', label: 'View forms',
+    description: 'Staff: form templates and submitted forms (assigned: forms they review or requested). Tenants: their company’s forms',
+    portals: ['staff', 'tenant'], scopes: ['property', 'assigned', 'company'], provider: true,
+  },
+  'forms.submit': {
+    module: 'forms', label: 'Fill in and submit forms', description: 'Start, save and submit forms for their own company',
+    portals: ['tenant'], scopes: ['company'], provider: false, implies: ['forms.view'],
+  },
+  'forms.request': {
+    module: 'forms', label: 'Request forms', description: 'Ask a tenant company for forms on a work order, with instructions and a deadline',
+    portals: ['staff'], scopes: ['property', 'assigned'], provider: false, implies: ['forms.view'],
+  },
+  'forms.review': {
+    module: 'forms', label: 'Review forms', description: 'Approve, return or reject submitted forms (property scope also assigns reviewers)',
+    portals: ['staff'], scopes: ['property', 'assigned'], provider: false, implies: ['forms.view'],
+  },
+  'forms.manage': {
+    module: 'forms', label: 'Manage form templates', description: 'Enable forms, set their options and audience, build custom forms and publish versions',
+    portals: ['staff'], scopes: ['property'], provider: false, implies: ['forms.view'],
   },
 } as const satisfies Record<string, Omit<PermissionDefinition, 'implies'> & { implies?: readonly string[] }>
 

@@ -5,6 +5,7 @@ import CostingApprovalPage from '@/components/work-orders/CostingApprovalPage'
 import SignOffPage from '@/components/sign-off/SignOffPage'
 import { getTenantPortalContext } from '@/lib/tenant'
 import { can } from '@/lib/authz/permissions'
+import { latestCosting } from '@/lib/costing'
 import {
   SIGN_OFF_VIEW_SELECT,
   costingDecisionBlocker,
@@ -49,9 +50,8 @@ export default async function TenantRequestReviewPage({ params }: Props) {
 
     const { data: costingRows } = await service
       .from('work_order_costings')
-      .select('labour_hours, labour_rate, labour_total, materials_total, subcontractor_total, grand_total, line_items, notes')
+      .select('labour_hours, labour_rate, labour_total, materials_total, subcontractor_total, grand_total, line_items, notes, submitted_at, created_at')
       .eq('work_order_id', id)
-      .limit(1)
 
     return (
       <div className="mx-auto max-w-2xl space-y-4">
@@ -62,7 +62,7 @@ export default async function TenantRequestReviewPage({ params }: Props) {
           successHref={`${detailHref}?done=costing`}
           woNumber={workOrder.wo_number}
           propertyName={workOrder.properties?.name ?? property.name}
-          costing={(costingRows?.[0] ?? null) as WorkOrderCosting | null}
+          costing={latestCosting(costingRows ?? []) as WorkOrderCosting | null}
           defaultName={actor.name}
         />
       </div>

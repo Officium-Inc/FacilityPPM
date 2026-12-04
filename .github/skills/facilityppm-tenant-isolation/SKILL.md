@@ -48,7 +48,8 @@ handlers with the service role after `lib/authz` checks, so those checks are the
 11. **Secrets stay server-side**: `SUPABASE_SERVICE_ROLE_KEY` only in `lib/supabase/server.ts`; nothing secret
     in `NEXT_PUBLIC_*`; `'use client'` files never import `@/lib/supabase/server`.
 12. **Files are private** (D26): buckets have no storage policies; browsers get files only through
-    `/api/files/<bucket>/<path>` (authorizes `workRequest.view` on the owning work order) or short-lived signed
+    `/api/files/<bucket>/<path>` (authorizes the owning record: `workRequest.view` on the work order, the
+    announcement or tenant form's visibility, D35/D38) or short-lived signed
     URLs on token pages. Storage paths are property/work-order prefixed, every path shape is mapped by
     `fileOwnerFromPath()` (`lib/storage-urls.ts`), and URLs from clients are re-validated
     (`sanitizeWorkOrderFileUrls`, `sanitizeServiceReportPhotoUrls`).

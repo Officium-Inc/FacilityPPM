@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   Building2,
   ClipboardList,
+  FileSignature,
   History,
   Layers,
   Link2,
@@ -35,6 +36,7 @@ import {
   type ContactKind,
 } from '@/lib/company-profile'
 import type { TenantCompany, WorkOrderStatus } from '@/types'
+import { FORM_STATUS_LABELS, FORM_STATUS_STYLES, type FormStatus } from '@/lib/forms/status'
 import { cn } from '@/lib/utils'
 
 export interface CompanyOccupancy {
@@ -64,6 +66,15 @@ export interface CompanyRequest {
   created: string
 }
 
+export interface CompanyForm {
+  id: string
+  name: string
+  status: FormStatus
+  controlNo: string | null
+  date: string
+  overdue: boolean
+}
+
 export interface CompanyActivity {
   id: string
   text: string
@@ -84,6 +95,8 @@ interface Props {
   activeRequests: CompanyRequest[] | null
   /** Null without audit.view. */
   activity: CompanyActivity[] | null
+  /** Recent tenant forms (D38); null without forms.view. */
+  forms: CompanyForm[] | null
   canManage: boolean
   canInvite: boolean
 }
@@ -133,6 +146,7 @@ export default function CompanyDetailClient({
   linkable,
   activeRequests,
   activity,
+  forms,
   canManage,
   canInvite,
 }: Props) {
@@ -407,6 +421,39 @@ export default function CompanyDetailClient({
                         <div className="flex shrink-0 items-center gap-3">
                           <span className="text-xs text-gray-400">{request.created}</span>
                           <StatusBadge status={request.status} />
+                        </div>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          )}
+
+          {forms && (
+            <Card
+              title="Forms"
+              icon={FileSignature}
+              actions={
+                <Link href={`/${slug}/forms?company=${company.id}`} className="text-xs font-medium text-green-700 hover:underline">
+                  View all
+                </Link>
+              }
+            >
+              {forms.length === 0 ? (
+                <p className="text-sm text-gray-500">No forms submitted or requested yet.</p>
+              ) : (
+                <ul className="-my-2 divide-y divide-gray-100">
+                  {forms.map((form) => (
+                    <li key={form.id}>
+                      <Link href={`/${slug}/forms/${form.id}`} className="flex flex-col gap-1 py-2.5 hover:bg-gray-50 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-gray-900">{form.name}</p>
+                          <p className="text-xs text-gray-500">{[form.controlNo ? `No. ${form.controlNo}` : null, form.date].filter(Boolean).join(' · ')}</p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          {form.overdue && <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-700">Overdue</span>}
+                          <span className={cn('rounded-full px-2.5 py-0.5 text-xs font-medium', FORM_STATUS_STYLES[form.status])}>{FORM_STATUS_LABELS[form.status]}</span>
                         </div>
                       </Link>
                     </li>

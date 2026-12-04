@@ -56,6 +56,9 @@ const KNOWN_HELPERS = {
   authorizeTenantSubmit: { authz: true },
   // lib/announcements/server.ts: authorizeForSlug + the announcement's property, tenant visibility (D35)
   authorizeAnnouncement: { authz: true },
+  // lib/forms/server.ts: authorizeForSlug + the submission's property, scope (reviewer/requester, company), staff
+  // never see tenant drafts (D38)
+  authorizeSubmission: { authz: true },
   requireMondayPropertyAdmin: { authn: true, authz: true, service: true },
   // lib/approval-rules.ts + lib/approvals.ts: link expiry (when enforced) and one conditional, single-use decision
   costingDecisionBlocker: { tokenExpiry: true, tokenSingleUse: true },

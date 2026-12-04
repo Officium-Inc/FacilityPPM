@@ -1,5 +1,5 @@
 -- supabase/tests/rls_check.sql
--- Verifies the permission-driven RLS (migrations 022, 025, 026, 027, 029, 030) against the data in this database. Run it on
+-- Verifies the permission-driven RLS (migrations 022, 025, 026, 027, 029, 030, 031) against the data in this database. Run it on
 -- staging first: paste into the Supabase SQL Editor and run. It changes nothing: everything happens in a
 -- transaction that is rolled back. The result lists one row per failed check; an empty result means every check
 -- passed.
@@ -16,6 +16,9 @@
 --   * announcements.view property → every announcement of the property; company → only published announcements
 --     whose time has come and whose audience includes their company, never the audience/recipient rows, and no
 --     other company's comments unless the property shows them (030)
+--   * forms.view property → every form of the property except tenant drafts; assigned → only forms they review or
+--     requested; company → only their company's (drafts included); the detail tables follow the form; staff never
+--     see template audiences without property scope; control number counters are never readable (031)
 --   * nothing of another property, no invitations, no organization rows without org_ids, no Data API writes
 -- For each active Org Admin (up to 100) it impersonates them with only `org_ids` in the claims: their organization
 -- and its members, no other organization, and every work order of the organization's properties.
@@ -84,6 +87,8 @@ declare
   v_floors text;
   v_ann text;
   v_ann_total bigint;
+  v_forms text;
+  v_forms_total bigint;
   v_tables text[] := array[
     'properties', 'sites', 'buildings', 'assets', 'roles', 'engineers', 'ppm_schedules', 'work_orders',
     'checklist_items', 'inventory_items', 'parts_used', 'audit_log', 'invitations', 'work_order_reports',
@@ -95,7 +100,9 @@ declare
     'tenant_company_contacts',
     'announcement_settings', 'announcements', 'announcement_companies', 'announcement_floors',
     'announcement_attachments', 'announcement_recipients', 'announcement_reads', 'announcement_reactions',
-    'announcement_comments'
+    'announcement_comments',
+    'form_templates', 'form_template_versions', 'form_template_companies', 'form_submissions',
+    'form_submission_revisions', 'form_submission_events', 'form_submission_files', 'form_control_counters'
   ];
   v_table text;
 begin
@@ -144,6 +151,19 @@ begin
     v_audit := pg_temp.grant_scope(m.role_id, 'audit.view');
     v_floors := pg_temp.grant_scope(m.role_id, 'floors.view');
     v_ann := pg_temp.grant_scope(m.role_id, 'announcements.view');
+    v_forms := pg_temp.grant_scope(m.role_id, 'forms.view');
+
+    -- Tenant forms the member should see (031), counted as the superuser: staff never see tenant drafts
+    select count(*) into v_forms_total
+    from public.form_submissions s
+    where s.property_id = m.property_id
+      and m.license_ok
+      and (
+        (v_forms = 'property' and (s.origin = 'requested' or s.status <> 'draft'))
+        or (v_forms = 'assigned' and (s.origin = 'requested' or s.status <> 'draft')
+            and (s.reviewer_id = m.engineer_id or s.requested_by = m.engineer_id))
+        or (v_forms = 'company' and m.company_id is not null and s.company_id = m.company_id)
+      );
 
     -- Announcements the member should see, counted as the superuser
     select count(*) into v_ann_total
@@ -261,6 +281,47 @@ begin
       if v_bad > 0 then v_failed := v_failed || format('announcement comments visible without announcements.view: %s', v_bad); end if;
     end if;
 
+    -- Tenant forms (031)
+    select count(*) into v_bad from public.form_submissions where property_id <> m.property_id;
+    if v_bad > 0 then v_failed := v_failed || format('other-property forms visible: %s', v_bad); end if;
+    select count(*) into v_visible from public.form_submissions;
+    if v_visible <> v_forms_total then
+      v_failed := v_failed || format('sees %s forms, expected %s (forms.view: %s)', v_visible, v_forms_total, coalesce(v_forms, 'none'));
+    end if;
+    if m.portal = 'tenant' then
+      select count(*) into v_bad from public.form_submissions where company_id is distinct from m.company_id;
+      if v_bad > 0 then v_failed := v_failed || format('forms of other companies visible: %s', v_bad); end if;
+      select count(*) into v_bad from public.form_template_companies;
+      if v_bad > 0 then v_failed := v_failed || format('form template audiences visible to a tenant: %s', v_bad); end if;
+    else
+      select count(*) into v_bad from public.form_submissions where origin = 'tenant' and status = 'draft';
+      if v_bad > 0 then v_failed := v_failed || format('tenant drafts visible to staff: %s', v_bad); end if;
+      if v_forms = 'assigned' then
+        select count(*) into v_bad from public.form_submissions
+        where reviewer_id is distinct from m.engineer_id and requested_by is distinct from m.engineer_id;
+        if v_bad > 0 then v_failed := v_failed || format('forms neither reviewed nor requested by the member visible: %s', v_bad); end if;
+      end if;
+    end if;
+    -- The detail tables never show more than their (visible) form
+    select count(*) into v_bad from public.form_submission_events e where e.submission_id not in (select s.id from public.form_submissions s);
+    if v_bad > 0 then v_failed := v_failed || format('events of hidden forms visible: %s', v_bad); end if;
+    select count(*) into v_bad from public.form_submission_files f where f.submission_id not in (select s.id from public.form_submissions s);
+    if v_bad > 0 then v_failed := v_failed || format('files of hidden forms visible: %s', v_bad); end if;
+    select count(*) into v_bad from public.form_submission_revisions r where r.submission_id not in (select s.id from public.form_submissions s);
+    if v_bad > 0 then v_failed := v_failed || format('revisions of hidden forms visible: %s', v_bad); end if;
+    select count(*) into v_bad from public.form_templates where property_id <> m.property_id;
+    if v_bad > 0 then v_failed := v_failed || format('other-property form templates visible: %s', v_bad); end if;
+    if not (m.license_ok and v_forms in ('property', 'assigned', 'company')) then
+      select count(*) into v_bad from public.form_templates;
+      if v_bad > 0 then v_failed := v_failed || format('form templates visible without forms.view: %s', v_bad); end if;
+    end if;
+    begin
+      select count(*) into v_bad from public.form_control_counters;
+      if v_bad > 0 then v_failed := v_failed || format('form control counters visible: %s', v_bad); end if;
+    exception when insufficient_privilege then
+      null; -- expected
+    end;
+
     -- Company contacts (029): staff with floors.view, tenants only their own company's
     if m.portal = 'tenant' then
       select count(*) into v_bad from public.tenant_company_contacts where company_id is distinct from m.company_id;
@@ -321,6 +382,30 @@ begin
     begin
       execute 'select * from public.tenant_announcement_feed(null, null, false)';
       v_failed := v_failed || 'tenant_announcement_feed() callable by authenticated'::text;
+    exception when insufficient_privilege then
+      null; -- expected
+    end;
+    begin
+      execute 'update public.form_submissions set status = status where false';
+      v_failed := v_failed || 'update on form_submissions allowed'::text;
+    exception when insufficient_privilege then
+      null; -- expected
+    end;
+    begin
+      execute 'insert into public.form_submission_events (submission_id, property_id, event_type) values (null, null, ''seen'')';
+      v_failed := v_failed || 'insert on form_submission_events allowed'::text;
+    exception when insufficient_privilege then
+      null; -- expected
+    end;
+    begin
+      execute 'select public.next_form_control_number(null)';
+      v_failed := v_failed || 'next_form_control_number() callable by authenticated'::text;
+    exception when insufficient_privilege then
+      null; -- expected
+    end;
+    begin
+      execute 'select public.set_form_control_floor(null, 1)';
+      v_failed := v_failed || 'set_form_control_floor() callable by authenticated'::text;
     exception when insufficient_privilege then
       null; -- expected
     end;

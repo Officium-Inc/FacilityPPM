@@ -3,6 +3,10 @@ import { authorize, requireSession, type Session } from '@/lib/authz/guard'
 import { WORK_ORDER_SCOPE_COLUMNS } from '@/lib/authz/records'
 import { fileOwnerFromPath, storedFileUrl, toStorageRef } from '@/lib/storage-urls'
 import { isVisibleToTenant, loadAnnouncement } from '@/lib/announcements/server'
+import { can } from '@/lib/authz/permissions'
+import { FORM_SUBMISSION_SCOPE_COLUMNS, submissionScopeRecord, type SubmissionScopeFields } from '@/lib/authz/records'
+import { isTemplateOfferedTo, loadTemplate } from '@/lib/forms/server'
+import { isStaffVisibleSubmission, type FormOrigin, type FormStatus } from '@/lib/forms/status'
 
 interface Params {
   params: Promise<{ bucket: string; path: string[] }>
@@ -30,7 +34,8 @@ async function authorizeWorkOrderFile(session: Session, workOrderId: string, pro
  * Serves a file from the private storage buckets (migration 023): the caller must be allowed to view the
  * work order the file belongs to (or be the tenant who uploaded a photo for a report not submitted yet, or a
  * member of the property for its report logo, or in the audience of an announcement for its files). Redirects to
- * a short-lived signed URL.
+ * a short-lived signed URL. Tenant form documents follow their form (D38); a template's reference PDF goes to
+ * staff with forms.view and the tenants the form is offered to.
  */
 export async function GET(_request: NextRequest, { params }: Params) {
   const { bucket, path } = await params
@@ -73,6 +78,52 @@ export async function GET(_request: NextRequest, { params }: Params) {
     if (!attachment) return notFound()
     const mime = String(attachment.mime_type)
     if (!mime.startsWith('image/') && mime !== 'application/pdf') downloadName = String(attachment.file_name)
+  } else if (owner.kind === 'formSubmission') {
+    const { data } = await session.service
+      .from('form_submissions')
+      .select(FORM_SUBMISSION_SCOPE_COLUMNS)
+      .eq('id', owner.submissionId)
+      .eq('property_id', owner.propertyId)
+      .maybeSingle()
+    const submission = data as (SubmissionScopeFields & { origin: FormOrigin; status: FormStatus }) | null
+    if (!submission) return notFound()
+    const access = await authorize(session, 'forms.view', { propertyId: owner.propertyId })
+    if (!access.ok || !can(access.actor, 'forms.view', submissionScopeRecord(submission, access.actor))) return notFound()
+    const tenant = access.actor.kind === 'member' && access.actor.portal === 'tenant'
+    if (!tenant && !isStaffVisibleSubmission(submission)) return notFound()
+    // A current document, or one kept in the revision history
+    const stored = storedFileUrl(ref)
+    const { data: current } = await session.service
+      .from('form_submission_files')
+      .select('file_name, mime_type')
+      .eq('submission_id', owner.submissionId)
+      .eq('file_url', stored)
+      .maybeSingle()
+    let fileName = (current?.file_name as string | undefined) ?? null
+    let mime = (current?.mime_type as string | undefined) ?? null
+    if (!current) {
+      const { data: revision } = await session.service
+        .from('form_submission_revisions')
+        .select('files')
+        .eq('submission_id', owner.submissionId)
+        .contains('files', JSON.stringify([{ file_url: stored }]))
+        .limit(1)
+        .maybeSingle()
+      if (!revision) return notFound()
+      const entry = ((revision.files ?? []) as Array<{ file_url?: string; file_name?: string }>).find((item) => item.file_url === stored)
+      fileName = entry?.file_name ?? null
+      mime = fileName?.toLowerCase().endsWith('.pdf') ? 'application/pdf' : null
+    }
+    if (fileName && !(mime?.startsWith('image/') || mime === 'application/pdf')) downloadName = fileName
+  } else if (owner.kind === 'formTemplate') {
+    const access = await authorize(session, 'forms.view', { propertyId: owner.propertyId })
+    if (!access.ok) return notFound()
+    const template = await loadTemplate(session.service, owner.propertyId, owner.templateId)
+    if (!template || template.reference_pdf_url !== storedFileUrl(ref)) return notFound()
+    const actor = access.actor
+    if (actor.kind === 'member' && actor.portal === 'tenant' && !(actor.companyId && (await isTemplateOfferedTo(session.service, template, actor.companyId)))) {
+      return notFound()
+    }
   } else {
     // Once the report is submitted, the photo belongs to its work order.
     // photo_urls is jsonb: pass a JSON array (an array argument would be sent as a Postgres array literal).

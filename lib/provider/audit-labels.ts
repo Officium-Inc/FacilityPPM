@@ -201,6 +201,21 @@ export function describeAuditEntry(entry: AuditLike): string {
       return 'Announcement settings updated'
     case 'company.setup_completed':
       return `${companyName(m)} completed its company profile (first-time setup)`
+    case 'form.approved':
+    case 'form.returned':
+    case 'form.rejected': {
+      const verb = entry.action === 'form.approved' ? 'approved' : entry.action === 'form.returned' ? 'returned for revision' : 'rejected'
+      const form = `${text(m.form) ?? 'Form'}${text(m.control_no) ? ` No. ${m.control_no}` : ''}`
+      return `${form} ${verb}${text(m.remarks) ? ` — ${m.remarks}` : ''}`
+    }
+    case 'form_template.created':
+      return `Custom form "${text(m.name) ?? 'form'}" created`
+    case 'form_template.updated':
+      return `Form template "${text(m.name) ?? 'form'}" updated`
+    case 'form_template.published':
+      return `Form template "${text(m.name) ?? 'form'}" published as version ${typeof m.version === 'number' ? m.version : '?'}`
+    case 'form_template.control_number_set':
+      return `Next control number of "${text(m.name) ?? 'form'}" set to ${typeof m.next === 'number' || typeof m.next === 'string' ? m.next : '?'}`
     default:
       return entry.action.replace(/[._]/g, ' ')
   }

@@ -16,6 +16,7 @@ import {
   Building2,
   Briefcase,
   Megaphone,
+  FileSignature,
   Settings,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -45,6 +46,9 @@ function buildNav(slug: string, actor: ActorLike): NavItem[] {
   }
   if (can(actor, 'announcements.view')) {
     nav.push({ href: `${base}/announcements`, label: 'Announcements', icon: Megaphone })
+  }
+  if (can(actor, 'forms.view')) {
+    nav.push({ href: `${base}/forms`, label: 'Form Submissions', icon: FileSignature })
   }
   if (can(actor, 'maintenance.view')) {
     nav.push({ href: `${base}/assets`, label: 'Assets', icon: Package })

@@ -103,6 +103,29 @@ describe('fileOwnerFromPath', () => {
   })
 })
 
+describe('tenant form files (D38)', () => {
+  const SUBMISSION = '55555555-5555-4555-8555-555555555555'
+  const TEMPLATE = '66666666-6666-4666-8666-666666666666'
+
+  it('owns forms/<property>/<submission>/<file> and form-templates/<property>/<template>/<file>', () => {
+    expect(fileOwnerFromPath(`forms/${PROPERTY}/${SUBMISSION}/1-id.webp`)).toEqual({ kind: 'formSubmission', propertyId: PROPERTY, submissionId: SUBMISSION })
+    expect(fileOwnerFromPath(`form-templates/${PROPERTY}/${TEMPLATE}/ref.pdf`)).toEqual({ kind: 'formTemplate', propertyId: PROPERTY, templateId: TEMPLATE })
+    expect(fileOwnerFromPath(`forms/${PROPERTY.toUpperCase()}/${SUBMISSION}/x.pdf`)).toEqual({ kind: 'formSubmission', propertyId: PROPERTY, submissionId: SUBMISSION })
+  })
+
+  it('never reads a form path as a work order file and rejects other shapes', () => {
+    expect(fileOwnerFromPath(`forms/${PROPERTY}/${SUBMISSION}`)).toBeNull()
+    expect(fileOwnerFromPath(`forms/${PROPERTY}/${SUBMISSION}/deeper/x.pdf`)).toBeNull()
+    expect(fileOwnerFromPath(`forms/not-a-uuid/${SUBMISSION}/x.pdf`)).toBeNull()
+    expect(fileOwnerFromPath(`form-templates/${PROPERTY}/x.pdf`)).toBeNull()
+  })
+
+  it('serves form files through the authenticated file route', () => {
+    const path = `forms/${PROPERTY}/${SUBMISSION}/1-id.webp`
+    expect(fileRouteUrl(stored(path))).toBe(`/api/files/receipts/${path}`)
+  })
+})
+
 describe('announcement files', () => {
   const ANNOUNCEMENT = '44444444-4444-4444-8444-444444444444'
 

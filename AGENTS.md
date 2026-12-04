@@ -14,6 +14,7 @@ pnpm lint           # Run ESLint
 pnpm typecheck      # tsc --noEmit (preferred over build for quick validation)
 pnpm test           # Vitest (tests/**)
 pnpm audit:tenant   # Tenant-isolation audit, exits 1 on HIGH findings
+pnpm forms:pdf      # Regenerate Tenant Forms/PDF/*.pdf (blank built-in forms, original letterhead) from the layouts
 ```
 
 Run `pnpm typecheck`, `pnpm test` and `pnpm audit:tenant` before finishing any change; run `pnpm build` for
@@ -43,7 +44,7 @@ changes to routes, pages or config.
 | Rich text | Tiptap 3 (`components/rich-text/RichTextEditor.tsx`, loaded only on the announcement editor); stored as JSON, whitelisted by `lib/rich-text/schema.ts`, rendered without HTML |
 | Scheduler | Supabase pg_cron + pg_net → `/api/cron/dispatch` every 5 minutes (`supabase/ops/schedule_dispatch.sql`) |
 | PDF | `@react-pdf/renderer` (server-side, uploaded to Supabase Storage) |
-| Tests | Vitest (`tests/**`) |
+| Tests | Vitest (`tests/**`; the config sets the automatic JSX runtime because tsconfig keeps `jsx: preserve`, so tests can render the PDF layouts) |
 | Config | `next.config.mjs` (ESM) — `output: 'standalone'` |
 
 Path alias: `@/*` → project root.
@@ -64,7 +65,7 @@ holds the license; only Platform Admin creates organizations and properties (D29
 
 Who may do what is defined in
 [`.github/skills/facilityppm-tenant-isolation/references/portal-role-matrix.md`](.github/skills/facilityppm-tenant-isolation/references/portal-role-matrix.md)
-(the matrix + decision log D1–D37) and implemented in `lib/authz/` (custom property roles: catalog, templates,
+(the matrix + decision log D1–D38) and implemented in `lib/authz/` (custom property roles: catalog, templates,
 `can()`, escalation) and `lib/org/roles.ts` (Org Admins). **Deny by default.** The UI says "Platform Admin"; routes and
 `app_metadata.role` keep `provider`.
 
@@ -95,25 +96,32 @@ app/
       work-orders/  fault-reports/  waived-orders/  floors/  engineers/
       companies/                  Tenant Companies: list (search, filters) and company profile pages (D34)
       announcements/              Announcements: list, editor ([id]/edit), post with delivery/readership/comments (D35)
+      forms/                      Form Submissions: summary cards, filters, one form (PDF preview, decision, reviewer,
+                                  history); forms/templates: built-in and custom templates, field builder, versions (D38)
       assets/  schedules/  reports/  settings/   (settings/roles: Roles & Permissions; settings/report: Report Settings;
                                   settings/activity: Activity Log, audit.view; settings/announcements: Announcement Settings)
     tenant/                       Tenant Portal
       layout.tsx                  Tenant context; "not linked to a company" state (D19); first-time company setup
                                   dialog while the company profile is incomplete (D34)
-      page.tsx                    Home: announcement feed + action cards (approvals, costs, active requests, schedule)
+      page.tsx                    Home: announcement feed + action cards (approvals, costs, pending forms, active
+                                  requests, schedule)
       announcements/[id]/         One announcement with its comments (bell and email links)
       service-requests/           Requests list, detail, in-portal approval/sign-off (/[id]/review)
+      forms/                      Forms: Available / Requested / Drafts / Submitted / Approved; one form ([submissionId]:
+                                  fill in with autosave, documents, submit, PDF, seen state) (D38)
       company/  settings/
-      bills/  request-forms/  visitors/   Placeholders, hidden from the menu
+      bills/  visitors/           Placeholders, hidden from the menu
   api/
     files/[bucket]/[...path]/     Authenticated file access (redirects to a 60 s signed URL)
-    work-orders/[id]/*            Work order workflow actions (each guarded by lib/authz)
+    work-orders/[id]/*            Work order workflow actions (each guarded by lib/authz); form-requests (D38)
     service-requests/             Tenant submission + photo upload
     properties/[slug]/            Everything scoped to one property (authorizeForSlug, D31): floors, companies
                                   (+ contacts, members), occupancy, members (+ invite), assets, details (property profile),
                                   tenant/company-setup (the tenant's first-time setup, D34), announcements (CRUD,
                                   publish, pin, archive, attachments, feed, reads, reaction, comments, moderate),
-                                  announcement-settings,
+                                  announcement-settings, forms (submissions: create, save, submit, files, pdf, seen,
+                                  decision, assign, cancel; templates: create, settings, publish, reference PDF,
+                                  control-floor, blank/draft PDF),
                                   fault-reports (on behalf), work-orders (PPM), notifications, me (own profile),
                                   roles, report-settings (+ logo, preview), integrations/monday/*
     org/[orgSlug]/                Org portal API (authorizeOrg): profile, members, invitations
@@ -121,7 +129,8 @@ app/
     provider/properties/          Platform Admin: create property in an organization, members, invitations
     sign-off/[token]  costing-approval/[token]  invite/[token]   Public token endpoints (invite: property or org)
     pdf/[workOrderId]/            Receipt, costing, service report and audit PDFs (authenticated)
-    cron/dispatch/                Scheduler endpoint (CRON_SECRET bearer): due announcements, pending emails (D36)
+    cron/dispatch/                Scheduler endpoint (CRON_SECRET bearer): due announcements, pending emails, form
+                                  deadline reminders (D36, D38)
     engineers/active-check/       Login: rebuild access lists, answer the starting page
     switch-property/  auth/
 components/
@@ -134,6 +143,8 @@ components/
   announcements/                  AnnouncementCard, CommentThread, ReactionBar, AttachmentList (shared admin/tenant)
   tenant/home/                    Home feed (infinite scroll, read tracking), side cards, auto refresh
   dashboard/                      MonthCalendar (events), PpmCalendar
+  forms/                          FormRenderer (fill in / decide / view), builder/FieldBuilder (custom forms)
+  pdf/forms/                      FormPdf: the four built-in layouts and the generic layout (@react-pdf)
   work-orders/  tenant/  sign-off/  provider/  org/  settings/  pdf/
 lib/
   progress/                       Top bar state (store.ts), click/request filters (links.ts), fetch tracking,
@@ -180,6 +191,10 @@ lib/
   announcements/                  settings.ts, visibility.ts, input.ts, types.ts (client-safe); server.ts
                                   (authorizeAnnouncement, audience), feed.ts (Home feed, comments), dispatch.ts (D35, D36)
   rich-text/                      schema.ts (whitelist parser, plain text), email.ts (escaped email HTML)
+  forms/                          schema.ts (fields, validation, prefill, builder whitelist), builtin.ts (the 4 forms),
+                                  status.ts (lifecycle), builder.ts, format.ts (client-safe); server.ts
+                                  (authorizeSubmission, templates, versions), notify.ts, pdf.ts, pdf-server.ts,
+                                  tenant-home.ts (server)
   notifications.ts                notify() with dedupe keys, tenantLink()/staffLink() (D36)
   html.ts, time.ts, cron.ts       escapeHtml/safeHref; PHT datetime inputs; CRON_SECRET check
   file-sniff.ts                   Upload type from the file's bytes (never the browser's content type)
@@ -453,7 +468,9 @@ import { cn } from '@/lib/utils'
   `receipts/<WO number>-<work order>.pdf`, `audit-reports/<WO number>-<work order>.pdf`,
   `branding/<property>/<file>` (Report Settings logo; `/api/files` serves it to any active member of the property),
   `announcements/<property>/<announcement>/<file>` (announcement images and attachments; staff with
-  `announcements.view`, tenants only for announcements they can see; non-image files download under their name).
+  `announcements.view`, tenants only for announcements they can see; non-image files download under their name),
+  `forms/<property>/<submission>/<file>` (supporting documents of a tenant form; `forms.view` on the form, never a
+  tenant draft for staff) and `form-templates/<property>/<template>/<file>` (a template's reference PDF).
   **A new path shape must be added to `fileOwnerFromPath()`** or `/api/files` answers 404.
 - Upload routes return file-route URLs; URLs coming back from the browser are converted to the stored form and
   prefix-checked by `sanitizeWorkOrderFileUrls()` / `sanitizeServiceReportPhotoUrls()`.
@@ -563,6 +580,14 @@ announcements     id, property_id, title, body (Tiptap JSON), body_text, status 
                   published with future publish_at), publish_at, pinned, audience_type ('all'|'companies'|'floors'),
                   channels ('portal'|'email'|'both'), engagement_mode (null = default), author_name, dispatched_at
 announcement_companies / _floors / _attachments / _recipients / _reads / _reactions / _comments   → announcement_id
+form_templates    id, property_id, kind ('builtin'|'custom'), builtin_key, name, instructions, is_enabled, tenant_can_start,
+                  audience_type ('all'|'companies'), default_reviewer_id, draft_schema / draft_overrides / draft_documents,
+                  current_version_id, control_prefix, control_digits, reference_pdf_url, archived_at (031)
+form_template_versions  template_id, version, schema, required_documents (a submission pins its version)
+form_submissions  id, property_id, company_id, template_id, version_id, origin ('tenant'|'requested'), status ('draft'|
+                  'pending'|'approved'|'returned'|'rejected'|'cancelled'), data, revision, control_no, work_order_id,
+                  requested_by, request_note, due_at, reviewer_id, decision_remarks, seen_at/seen_by
+form_submission_revisions / _events / _files   → submission_id; form_control_counters (service role only)
 audit_log         id, property_id, organization_id, action, entity_type, entity_id, metadata (actor_role)
 ```
 
@@ -595,9 +620,10 @@ Rewrite migrations and their deploy constraints:
 | `027_permission_rls.sql` | RLS on permission keys instead of role names (`my_grants()`, `scope_*()`), read policies for the role tables | Right after 026, then `rls_check.sql` (must be empty) |
 | `028_report_settings.sql` | Report Settings columns on `properties` (logo, title, subtitle, hidden sections) with CHECK constraints; no new table or policy | **Before** the Report Settings app (older apps ignore the columns; the new app shows defaults and cannot save without them) |
 | `029_company_profile.sql` | Tenant company profile columns, `tenant_company_contacts` (read policy like `tenant_companies`), `complete_company_setup()` (service role only) | **Before** the Tenant Companies app, then `rls_check.sql` (must be empty). After deploying, every company whose profile is incomplete asks its tenants for the first-time setup (D34): tell property administrators, who can also fill in profiles themselves |
+| `031_tenant_forms.sql` | Form permission keys (module `forms`) with TEMPLATES/BACKFILL blocks, form templates and versions, submissions with revisions, events and files, control number counters, visibility helpers and policies (staff never see tenant drafts), service-role RPCs (control numbers) | **Before** the Tenant Forms app, then `rls_check.sql` (must be empty). Built-in forms appear **off** in each property (Form templates): administrators turn them on and can set the next control number to continue the paper series. The cron job also sends form deadline reminders |
 | `030_announcements.sql` | Announcement permission keys (module `communications`) with TEMPLATES/BACKFILL blocks, announcement tables and settings, `notifications.dedupe_key`, office MIME types on `receipts`, visibility helpers and policies, service-role RPCs (claim, feed) | **Before** the Announcements app, then `rls_check.sql` (must be empty). After deploying: set `CRON_SECRET` and run `supabase/ops/schedule_dispatch.sql` (scheduled posts still appear on time without it; their notifications and the remaining email batches wait for it) |
 
-The Tenant360 features continue with 031 (tenant forms). The organization rebuild then
+The Tenant360 features end with 031 (tenant forms). The organization rebuild then
 continues with 032 (units), 033 (assets on property), 034 (cleanup: drops the temporary triggers and the 022
 helpers) and 035 (destructive legacy drop: global `roles`, `engineers.role_id`, sites, buildings); see the rebuild
 plan. Each phase ships its own app version. Comments in the applied migrations 025–027 that name "030" (cleanup)
@@ -630,6 +656,9 @@ and "031" (legacy drop) mean 034 and 035.
 | A server page gets `undefined` for a constant exported by a `'use client'` file | Importing from a client module gives a client reference | Put shared constants and types in client-safe `lib/` modules (e.g. `lib/announcements/visibility.ts`, `types.ts`) |
 | `Type instantiation is excessively deep` on a supabase query passed to a generic helper | The select string literal makes supabase-js infer the row type | Build the query in its own variable, or type the column list as `string` |
 | A scheduled announcement appeared but nobody was notified | The scheduler is not set up (pg_cron) or `CRON_SECRET` differs | Visibility never waits for the scheduler; run `supabase/ops/schedule_dispatch.sql` and check `net._http_response` |
+| A lookup like `value in LABELS` accepts `constructor` / `__proto__` | `in` walks the prototype chain | Check keys with `Object.prototype.hasOwnProperty.call(map, value)` (`isFormStatus`, `isBuiltinFormKey`) |
+| A tenant form was marked "seen" though nobody opened it | Marking on render: link prefetching renders the page | The detail page POSTs `/seen` from the browser after mount (`x-no-progress`); the server ignores the Platform Admin |
+| Staff can see a tenant's unsent form, or its files/history | A policy or query without the draft rule | Lists use `applySubmissionScope()`, records `authorizeSubmission()` / `isStaffVisibleSubmission()`; every form detail policy goes through `private.visible_form_submission_ids()` |
 | An Org Admin's Administrator row was edited from the property and then "restored" wrongly | Org-managed rows changed outside the organization | Property member routes answer 409 for rows with `org_member_id`; change Org Admins on the organization |
 
 ---
@@ -683,7 +712,8 @@ environment after the app is deployed; the URL and secret live in Supabase Vault
 `Authorization: Bearer <CRON_SECRET>`, then sends out published announcements whose time has come (bell notifications,
 recipients) and pending announcement emails in BCC batches of 50 within `ANNOUNCEMENT_EMAIL_DAILY_CAP`. Every step is
 claimed with a conditional update, so overlapping runs and retries never send twice. Publishing "now" dispatches
-immediately and sends the first email batch; the scheduler sends the rest.
+immediately and sends the first email batch; the scheduler sends the rest. The same run reminds tenant companies of
+forms due within 24 hours (once per revision, `reminder_sent_at`).
 
 All stored in `.env.local` (not committed).
 

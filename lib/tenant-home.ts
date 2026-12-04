@@ -1,5 +1,7 @@
 import type { CalendarEvent } from '@/components/dashboard/MonthCalendar'
+import { can } from '@/lib/authz/permissions'
 import { formatPeso } from '@/lib/costing'
+import { isDueSoon, loadTenantHomeForms, type TenantHomeForms } from '@/lib/forms/tenant-home'
 import {
   getLatestEstimateTotals,
   getTenantServiceRequests,
@@ -45,12 +47,18 @@ export interface TenantHomeData {
   active: { count: number; waiting: number; recent: TenantRequestListItem[]; href: string }
   upcoming: HomeUpcomingItem[]
   calendar: CalendarEvent[]
+  /** Tenant forms (D38); null when the role has no forms access. */
+  forms: TenantHomeForms | null
 }
 
 const CLOSED = ['completed', 'cancelled', 'signed']
 
 export async function loadTenantHome(context: TenantPortalContext, slug: string): Promise<TenantHomeData> {
-  const requests = await getTenantServiceRequests(context)
+  const companyId = context.actor.companyId
+  const [requests, forms] = await Promise.all([
+    getTenantServiceRequests(context),
+    companyId && can(context.actor, 'forms.view') ? loadTenantHomeForms(context.service, slug, context.property.id, companyId) : Promise.resolve(null),
+  ])
   const items = requests.map((row) => toTenantRequestListItem(slug, row))
   const counts = countTenantRequests(requests)
   const waiting = items.filter((item) => item.action !== null)
@@ -74,6 +82,18 @@ export async function loadTenantHome(context: TenantPortalContext, slug: string)
           tone: 'sky',
         }
   )
+
+  // Forms the company must fill in or revise: overdue and nearly due first
+  for (const item of forms?.actionable ?? []) {
+    attention.push({
+      id: `form-${item.id}`,
+      title: item.status === 'returned' ? 'Revise a returned form' : 'Fill in a requested form',
+      detail: `${item.name}${item.dueAt ? ` · ${item.overdue ? 'overdue since' : 'due'} ${formatPHT(item.dueAt)}` : ''}`,
+      href: item.href,
+      tone: item.overdue || isDueSoon(item.dueAt) ? 'red' : 'amber',
+    })
+  }
+  attention.sort((a, b) => (a.tone === 'red' ? 0 : 1) - (b.tone === 'red' ? 0 : 1))
 
   const costs: HomeCostItem[] = costItems.map((item) => ({
     id: item.id,
@@ -111,7 +131,9 @@ export async function loadTenantHome(context: TenantPortalContext, slug: string)
       }
     }
   }
+  for (const item of forms?.dates ?? []) upcoming.push({ id: item.id, date: item.date, label: item.label, detail: item.detail, href: item.href })
   upcoming.sort((a, b) => a.date.localeCompare(b.date))
+  const formDateIds = new Set((forms?.dates ?? []).filter((item) => item.kind === 'deadline').map((item) => item.id))
 
   return {
     attention,
@@ -123,7 +145,8 @@ export async function loadTenantHome(context: TenantPortalContext, slug: string)
     costs: { items: costs, total: costs.reduce((sum, item) => sum + (item.total ?? 0), 0), href: tenantRequestsHref(slug, 'for-my-approval') },
     active: { count: counts.pending + counts['for-my-approval'], waiting: counts['for-my-approval'], recent: active.slice(0, 4), href: tenantRequestsHref(slug, 'pending') },
     upcoming: upcoming.slice(0, 6),
-    calendar: upcoming.map((item) => ({ date: item.date, label: `${item.label}${item.detail ? ` — ${item.detail}` : ''}`, href: item.href, tone: 'sky' as const })),
+    calendar: upcoming.map((item) => ({ date: item.date, label: `${item.label}${item.detail ? ` — ${item.detail}` : ''}`, href: item.href, tone: formDateIds.has(item.id) ? ('amber' as const) : ('sky' as const) })),
+    forms,
   }
 }
 

@@ -60,6 +60,7 @@ export default async function SettingsPage({ params, searchParams }: Props) {
   const canViewAudit = can(actor, 'audit.view')
   const canViewAnnouncements = can(actor, 'announcements.view')
   const canManageAnnouncements = can(actor, 'announcements.manage')
+  const canManageForms = can(actor, 'forms.manage')
   const navActor = toClientActor(actor)
 
   const [{ data: engineers }, roles, { data: pendingInvitations }, { data: property }, { data: companies }] = await Promise.all([
@@ -110,6 +111,7 @@ export default async function SettingsPage({ params, searchParams }: Props) {
           canViewAudit={canViewAudit}
           canViewAnnouncements={canViewAnnouncements}
           canManageAnnouncements={canManageAnnouncements}
+          canManageForms={canManageForms}
         />
       </div>
     )

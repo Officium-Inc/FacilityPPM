@@ -15,6 +15,7 @@ import {
   FileText,
   History,
   Megaphone,
+  ClipboardList,
 } from 'lucide-react'
 
 interface Props {
@@ -29,6 +30,8 @@ interface Props {
   /** announcements.view / .manage: Announcement Settings (D35). */
   canViewAnnouncements: boolean
   canManageAnnouncements: boolean
+  /** forms.manage: Form templates (D38). */
+  canManageForms: boolean
 }
 
 interface HubItem {
@@ -55,6 +58,7 @@ export default function SettingsHubClient({
   canViewAudit,
   canViewAnnouncements,
   canManageAnnouncements,
+  canManageForms,
 }: Props) {
   const [query, setQuery] = useState('')
 
@@ -109,6 +113,23 @@ export default function SettingsHubClient({
                   icon: Megaphone,
                   iconClass: 'bg-emerald-50 text-emerald-600',
                   meta: canManageAnnouncements ? undefined : 'View only',
+                },
+              ],
+            },
+          ]
+        : []),
+      ...(canManageForms
+        ? [
+            {
+              title: 'Tenant Forms',
+              items: [
+                {
+                  key: 'form-templates',
+                  label: 'Form templates',
+                  description: 'Turn forms on, set instructions, required fields and documents, reviewers and control numbers; build custom forms',
+                  href: `/${slug}/forms/templates`,
+                  icon: ClipboardList,
+                  iconClass: 'bg-amber-50 text-amber-600',
                 },
               ],
             },
@@ -180,7 +201,7 @@ export default function SettingsHubClient({
         ],
       },
     ],
-    [slug, memberCount, pendingInviteCount, canManageSettings, canEditProfile, canViewAudit, canViewAnnouncements, canManageAnnouncements]
+    [slug, memberCount, pendingInviteCount, canManageSettings, canEditProfile, canViewAudit, canViewAnnouncements, canManageAnnouncements, canManageForms]
   )
 
   const q = query.trim().toLowerCase()

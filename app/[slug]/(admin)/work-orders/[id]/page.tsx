@@ -6,6 +6,10 @@ import WorkflowSteps from '@/components/work-orders/WorkflowSteps'
 import WorkOrderDetailsCard, { type DetailRow, type DetailsCost } from '@/components/work-orders/WorkOrderDetailsCard'
 import ServiceReportFormDialog from '@/components/work-orders/ServiceReportFormDialog'
 import WoCommentsSection from '@/components/work-orders/WoCommentsSection'
+import WorkOrderFormsPanel, { type WorkOrderFormItem } from '@/components/work-orders/WorkOrderFormsPanel'
+import { applySubmissionScope } from '@/lib/authz/records'
+import { loadReviewers, loadTemplateNames } from '@/lib/forms/server'
+import { isOverdue, isUnseen, type FormStatus } from '@/lib/forms/status'
 import { WorkOrderFormSheet } from '@/components/work-orders/WorkOrderFormView'
 import { loadWorkOrderForm } from '@/lib/work-order-form'
 import { getPropertyBySlug, requirePageRecord } from '@/lib/authz/guard'
@@ -37,6 +41,9 @@ const TYPE_LABEL: Record<WorkOrderType, string> = {
   statutory: 'Statutory',
   project: 'Project',
 }
+
+// A plain string keeps supabase-js from inferring the row type (TS2589 with the scope helper)
+const WO_FORM_COLUMNS: string = 'id, template_id, status, origin, control_no, due_at, seen_at, created_at'
 
 function rowsOf<T>(value: T | T[] | null | undefined): T[] {
   if (!value) return []
@@ -113,6 +120,40 @@ export default async function WorkOrderDetailPage({ params }: Props) {
     permissions.assign ? loadAssignableMembers(service, propertyId, 'workRequest.execute') : Promise.resolve([]),
     permissions.review ? loadTenantApprovers(service, propertyId, (wo.company_id as string | null) ?? null) : Promise.resolve([]),
   ])
+
+  // Tenant forms requested on this work order (D38): the ones the member may see, and what they can request
+  const woOpen = rawWo.status !== 'completed' && rawWo.status !== 'cancelled'
+  const canViewForms = can(actor, 'forms.view')
+  const canRequestForms = woOpen && Boolean(wo.company_id) && can(actor, 'forms.request', wo) && actor.kind === 'member'
+  const formsQuery = canViewForms
+    ? applySubmissionScope(service.from('form_submissions').select(WO_FORM_COLUMNS).eq('property_id', propertyId).eq('work_order_id', id), actor)
+    : null
+  const [{ data: formRows }, { data: formTemplates }, formReviewers] = await Promise.all([
+    formsQuery ? formsQuery.order('created_at') : Promise.resolve({ data: [] }),
+    canRequestForms
+      ? service.from('form_templates').select('id, name, description').eq('property_id', propertyId).eq('is_enabled', true).is('archived_at', null).not('current_version_id', 'is', null).order('sort_order').order('name')
+      : Promise.resolve({ data: [] }),
+    canRequestForms ? loadReviewers(service, propertyId) : Promise.resolve([]),
+  ])
+  const woForms = (formRows ?? []) as unknown as Array<{ id: string; template_id: string; status: FormStatus; control_no: string | null; due_at: string | null; seen_at: string | null }>
+  const formNames = await loadTemplateNames(service, woForms.map((row) => row.template_id))
+  const formItems: WorkOrderFormItem[] = woForms.map((row) => ({
+    id: row.id,
+    name: formNames.get(row.template_id) ?? 'Form',
+    status: row.status,
+    controlNo: row.control_no,
+    dueAt: row.due_at,
+    overdue: isOverdue(row),
+    unseen: isUnseen(row),
+    seenAt: row.seen_at,
+  }))
+  const formsRequestBlocked = !can(actor, 'forms.request', wo)
+    ? null
+    : !wo.company_id
+      ? 'This work order has no tenant company, so no forms can be requested.'
+      : !woOpen
+        ? 'Forms can no longer be requested: the work order is closed.'
+        : null
 
   const workOrder = wo as WorkOrder
   const asset = workOrder.ppm_schedules?.assets
@@ -242,6 +283,17 @@ export default async function WorkOrderDetailPage({ params }: Props) {
               </ServiceReportFormDialog>
             )}
           </WorkOrderDetailsCard>
+          {canViewForms && (formItems.length > 0 || canRequestForms || formsRequestBlocked) && (
+            <WorkOrderFormsPanel
+              slug={slug}
+              workOrderId={workOrder.id}
+              forms={formItems}
+              templates={(formTemplates ?? []).map((row) => ({ id: row.id as string, name: row.name as string, description: (row.description as string | null) ?? null }))}
+              reviewers={formReviewers.map((member) => ({ id: member.id, name: member.full_name }))}
+              canRequest={canRequestForms}
+              requestBlocked={formsRequestBlocked}
+            />
+          )}
         </aside>
 
         <div className="min-w-0 space-y-6">

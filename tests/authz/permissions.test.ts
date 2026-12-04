@@ -53,6 +53,12 @@ const MATRIX: Record<Action, { provider: boolean } & Record<SystemRoleKey, Cell>
   'announcements.manage': { provider: false, admin: 'P', property_manager: 'P', head_engineer: '-', service_group: '-', tenant: '-' },
   'announcements.engage': { provider: false, admin: 'P', property_manager: 'P', head_engineer: '-', service_group: '-', tenant: 'C' },
   'announcements.moderate': { provider: false, admin: 'P', property_manager: 'P', head_engineer: '-', service_group: '-', tenant: '-' },
+  // Tenant forms (031, D38)
+  'forms.view': { provider: true, admin: 'P', property_manager: 'P', head_engineer: 'P', service_group: 'A', tenant: 'C' },
+  'forms.submit': { provider: false, admin: '-', property_manager: '-', head_engineer: '-', service_group: '-', tenant: 'C' },
+  'forms.request': { provider: false, admin: 'P', property_manager: 'P', head_engineer: 'P', service_group: 'A', tenant: '-' },
+  'forms.review': { provider: false, admin: 'P', property_manager: 'P', head_engineer: 'P', service_group: '-', tenant: '-' },
+  'forms.manage': { provider: false, admin: 'P', property_manager: 'P', head_engineer: '-', service_group: '-', tenant: '-' },
 }
 
 const PROPERTY = 'prop-1'

@@ -1,10 +1,10 @@
 import Link from 'next/link'
-import { Building2, ClipboardList, Layers } from 'lucide-react'
+import { Building2, ClipboardList, FileSignature, Layers } from 'lucide-react'
 import MonthCalendar from '@/components/dashboard/MonthCalendar'
 import NewTenantServiceRequestModal from '@/components/tenant/NewTenantServiceRequestModal'
 import TenantHomeFeed from '@/components/tenant/home/TenantHomeFeed'
 import HomeAutoRefresh from '@/components/tenant/home/HomeAutoRefresh'
-import { ActiveRequestsCard, ApprovalsCard, AttentionCard, CostsCard, UpcomingCard } from '@/components/tenant/home/HomeCards'
+import { ActiveRequestsCard, ApprovalsCard, AttentionCard, CostsCard, PendingFormsCard, UpcomingCard } from '@/components/tenant/home/HomeCards'
 import { can } from '@/lib/authz/permissions'
 import { loadTenantFeed } from '@/lib/announcements/feed'
 import { commentViewerOf, loadAnnouncementSettings } from '@/lib/announcements/server'
@@ -89,6 +89,11 @@ export default async function TenantHomePage({ params }: Props) {
                   <Link href={tenantRequestsHref(slug, 'my-requests')} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-gray-600 hover:bg-gray-50 hover:text-green-700">
                     <ClipboardList className="h-4 w-4" aria-hidden="true" /> Service reports
                   </Link>
+                  {home.forms && (
+                    <Link href={home.forms.href} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-gray-600 hover:bg-gray-50 hover:text-green-700">
+                      <FileSignature className="h-4 w-4" aria-hidden="true" /> Forms
+                    </Link>
+                  )}
                   <Link href={`/${slug}/tenant/company`} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-gray-600 hover:bg-gray-50 hover:text-green-700">
                     <Building2 className="h-4 w-4" aria-hidden="true" /> My company
                   </Link>
@@ -113,9 +118,10 @@ export default async function TenantHomePage({ params }: Props) {
           <AttentionCard items={home.attention} className="hidden lg:block" />
           <ApprovalsCard approvals={home.approvals} />
           <CostsCard costs={home.costs} />
+          {home.forms && <PendingFormsCard forms={home.forms} />}
           <ActiveRequestsCard active={home.active} />
           <UpcomingCard upcoming={home.upcoming} />
-          <MonthCalendar title="Calendar" events={home.calendar} legend="Days with scheduled work" />
+          <MonthCalendar title="Calendar" events={home.calendar} legend="Days with scheduled work, form deadlines and reservations" />
         </aside>
       </div>
     </div>

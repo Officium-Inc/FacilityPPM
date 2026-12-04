@@ -446,3 +446,60 @@ export async function sendAnnouncementEmail({
     `,
   })
 }
+
+/**
+ * A tenant form notification (D38): requested, returned, approved, rejected or due soon. Recipients are in BCC.
+ * `lines` are plain text (escaped here).
+ */
+export async function sendFormEmail({
+  bcc,
+  propertyName,
+  subject,
+  heading,
+  lines,
+  remarks,
+  buttonLabel,
+  link,
+  tone = 'green',
+}: {
+  bcc: string[]
+  propertyName: string
+  subject: string
+  heading: string
+  lines: string[]
+  remarks?: string | null
+  buttonLabel: string
+  link: string
+  tone?: 'green' | 'amber' | 'red'
+}) {
+  if (bcc.length === 0) return
+  const colors = { green: ['#15803d', '#bbf7d0'], amber: ['#b45309', '#fde68a'], red: ['#b91c1c', '#fecaca'] }[tone]
+  const transporter = createTransporter()
+  const from = process.env.GMAIL_USER as string
+  await transporter.sendMail({
+    from: { name: `${propertyName} via Tenant360`.slice(0, 120), address: from },
+    to: { name: `${propertyName} tenants`.slice(0, 120), address: from },
+    bcc,
+    subject: `${subject} — ${propertyName}`,
+    text: `${heading}\n\n${lines.join('\n')}${remarks ? `\n\nRemarks: ${remarks}` : ''}\n\n${buttonLabel}: ${link}`,
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+        <div style="background: ${colors[0]}; padding: 24px; text-align: center;">
+          <h1 style="color: white; margin: 0; font-size: 22px;">Tenant360</h1>
+          <p style="color: ${colors[1]}; margin: 4px 0 0;">${escapeHtml(propertyName)}</p>
+        </div>
+        <div style="padding: 32px 24px; background: #f9fafb;">
+          <h2 style="margin: 0 0 16px; color: #111827; font-size: 19px;">${escapeHtml(heading)}</h2>
+          ${lines.map((line) => `<p style="margin: 0 0 8px; color: #374151; font-size: 15px;">${escapeHtml(line)}</p>`).join('')}
+          ${remarks ? `<div style="background: white; border-left: 4px solid ${colors[0]}; padding: 12px 16px; margin: 16px 0; border-radius: 0 8px 8px 0;"><p style="margin: 0 0 4px; color: #6b7280; font-size: 12px; text-transform: uppercase;">Remarks</p><p style="margin: 0; color: #374151; font-size: 15px;">${escapeMultiline(remarks)}</p></div>` : ''}
+          <div style="text-align: center; margin: 28px 0 8px;">
+            <a href="${safeHref(link)}" style="background: ${colors[0]}; color: white; padding: 14px 28px; border-radius: 8px; text-decoration: none; font-size: 16px; font-weight: bold;">${escapeHtml(buttonLabel)}</a>
+          </div>
+        </div>
+        <div style="padding: 16px 24px; background: #e5e7eb; text-align: center;">
+          <p style="color: #6b7280; font-size: 12px; margin: 0;">© ${new Date().getFullYear()} Tenant360</p>
+        </div>
+      </div>
+    `,
+  })
+}

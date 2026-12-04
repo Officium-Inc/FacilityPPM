@@ -7,7 +7,7 @@ import {
   type PropertyRole,
 } from '@/lib/authz/property-role'
 import type { SystemRoleKey } from '@/lib/authz/templates'
-import type { PermissionKey, Portal } from '@/lib/authz/catalog'
+import type { PermissionKey, Portal, Scope } from '@/lib/authz/catalog'
 
 /**
  * Property roles and role-based member lists (D32, D33). Server-only; callers must have authorized the caller
@@ -132,13 +132,14 @@ export async function loadMembersWithPermission(
   service: Service,
   propertyId: string,
   permission: PermissionKey,
-  options: { portal?: Portal; companyIds?: readonly string[] } = {}
+  options: { portal?: Portal; companyIds?: readonly string[]; scope?: Scope } = {}
 ): Promise<MemberOption[]> {
   const companies = options.companyIds ? new Set(options.companyIds) : null
   const members = await loadActiveMembersWithRoles(service, propertyId)
   return members
     .filter(({ row, role }) => {
       if (!role || !role.permissions[permission]) return false
+      if (options.scope && role.permissions[permission] !== options.scope) return false
       if (options.portal && role.portal !== options.portal) return false
       if (companies && role.portal === 'tenant' && (!row.company_id || !companies.has(row.company_id))) return false
       return true

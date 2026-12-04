@@ -131,6 +131,10 @@ export type FileOwner =
   | { kind: 'propertyBranding'; propertyId: string }
   /** An image or attachment of an announcement (D35). */
   | { kind: 'announcement'; propertyId: string; announcementId: string }
+  /** A supporting document of a tenant form (D38). */
+  | { kind: 'formSubmission'; propertyId: string; submissionId: string }
+  /** The reference PDF of a form template (D38). */
+  | { kind: 'formTemplate'; propertyId: string; templateId: string }
 
 /**
  * Which record a stored file belongs to, from its path. Paths written by the app:
@@ -141,6 +145,8 @@ export type FileOwner =
  *   `service-reports/<property>/<member>/<file>` tenant photos (older: without `<member>`)
  *   `branding/<property>/<file>`                 report logo (Report Settings)
  *   `announcements/<property>/<announcement>/<file>`   announcement images and attachments
+ *   `forms/<property>/<submission>/<file>`             supporting documents of a tenant form
+ *   `form-templates/<property>/<template>/<file>`      the reference PDF of a form template
  * Prefixed shapes are checked first, so they are never mistaken for work order files.
  */
 export function fileOwnerFromPath(path: string): FileOwner | null {
@@ -151,6 +157,12 @@ export function fileOwnerFromPath(path: string): FileOwner | null {
     return segments.length === 4 && UUID.test(second) && UUID.test(third)
       ? { kind: 'announcement', propertyId: second.toLowerCase(), announcementId: third.toLowerCase() }
       : null
+  }
+  if (first === 'forms' || first === 'form-templates') {
+    if (segments.length !== 4 || !UUID.test(second) || !UUID.test(third)) return null
+    return first === 'forms'
+      ? { kind: 'formSubmission', propertyId: second.toLowerCase(), submissionId: third.toLowerCase() }
+      : { kind: 'formTemplate', propertyId: second.toLowerCase(), templateId: third.toLowerCase() }
   }
   if (first === 'branding') {
     return segments.length === 3 && UUID.test(second) ? { kind: 'propertyBranding', propertyId: second.toLowerCase() } : null
@@ -188,4 +200,14 @@ export function announcementFileUrl(url: unknown, propertyId: string, announceme
   if (!ref.path.startsWith(announcementFilePrefix(propertyId, announcementId))) return null
   const owner = fileOwnerFromPath(ref.path)
   return owner?.kind === 'announcement' ? storedFileUrl(ref) : null
+}
+
+/** Storage path prefix of one tenant form's supporting documents. */
+export function formFilePrefix(propertyId: string, submissionId: string) {
+  return `forms/${propertyId}/${submissionId}/`
+}
+
+/** Storage path prefix of one form template's reference PDF. */
+export function formTemplateFilePrefix(propertyId: string, templateId: string) {
+  return `form-templates/${propertyId}/${templateId}/`
 }

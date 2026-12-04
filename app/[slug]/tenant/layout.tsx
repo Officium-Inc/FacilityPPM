@@ -3,7 +3,7 @@ import TenantNotLinked from '@/components/tenant/TenantNotLinked'
 import CompanySetupModal from '@/components/tenant/CompanySetupModal'
 import Topbar from '@/components/layout/Topbar'
 import { getTenantCompanyProfile, getTenantPortalContext } from '@/lib/tenant'
-import { isUnlinkedTenant } from '@/lib/authz/permissions'
+import { can, isUnlinkedTenant } from '@/lib/authz/permissions'
 import { needsCompanySetup, toContactInput, toProfileInput } from '@/lib/company-profile'
 
 export default async function TenantLayout({
@@ -23,7 +23,7 @@ export default async function TenantLayout({
 
   return (
     <div className="flex h-dvh overflow-hidden bg-gray-50">
-      <TenantSidebar slug={slug} propertyName={context.property.name} />
+      <TenantSidebar slug={slug} propertyName={context.property.name} showForms={!unlinked && can(context.actor, 'forms.view')} />
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <Topbar
           title={`${context.property.name} Tenant Portal`}

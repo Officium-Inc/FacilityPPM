@@ -5,6 +5,9 @@ import StatusBadge from '@/components/work-orders/StatusBadge'
 import WorkOrderFormView from '@/components/work-orders/WorkOrderFormView'
 import TenantCancelRequest from '@/components/tenant/TenantCancelRequest'
 import TenantProgressTracker from '@/components/tenant/TenantProgressTracker'
+import RequestFormsCard, { type RequestFormItem } from '@/components/tenant/RequestFormsCard'
+import { loadTemplateNames } from '@/lib/forms/server'
+import { isOverdue, needsTenantAction, type FormOrigin, type FormStatus } from '@/lib/forms/status'
 import { buildTenantProgress } from '@/lib/tenant-progress'
 import { loadWorkOrderForm } from '@/lib/work-order-form'
 import {
@@ -126,6 +129,30 @@ export default async function TenantServiceRequestDetailPage({ params, searchPar
   const auditHref = request.status === 'completed'
     ? (request.audit_report_url ? fileRouteUrl(request.audit_report_url) : `/api/pdf/${request.id}/audit`)
     : null
+  // Forms the property requested on this request (D38), for the tenant's company
+  let requestForms: RequestFormItem[] = []
+  if (context.actor.companyId && can(context.actor, 'forms.view')) {
+    const { data: formRows } = await context.service
+      .from('form_submissions')
+      .select('id, template_id, status, origin, due_at')
+      .eq('property_id', context.property.id)
+      .eq('company_id', context.actor.companyId)
+      .eq('work_order_id', request.id)
+      .neq('status', 'cancelled')
+      .order('created_at')
+    const rows = (formRows ?? []) as Array<{ id: string; template_id: string; status: FormStatus; origin: FormOrigin; due_at: string | null }>
+    const names = await loadTemplateNames(context.service, rows.map((row) => row.template_id))
+    requestForms = rows.map((row) => ({
+      id: row.id,
+      name: names.get(row.template_id) ?? 'Form',
+      status: row.status,
+      dueAt: row.due_at,
+      overdue: isOverdue(row),
+      actionNeeded: needsTenantAction(row),
+      href: `/${slug}/tenant/forms/${row.id}`,
+    }))
+  }
+
   // Ownership was verified above, so the tenant may see their own captured signatures
   const formData = withFileRouteUrls(await loadWorkOrderForm(context.service, request.id, { includeSignatures: true }))
 
@@ -224,6 +251,8 @@ export default async function TenantServiceRequestDetailPage({ params, searchPar
           </div>
         </div>
       )}
+
+      <RequestFormsCard items={requestForms} />
 
       {request.status !== 'cancelled' && <TenantProgressTracker progress={progress} />}
 

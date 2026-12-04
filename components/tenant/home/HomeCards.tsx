@@ -1,10 +1,10 @@
 import Link from 'next/link'
-import { AlertCircle, ArrowRight, CalendarClock, CheckCircle2, ClipboardCheck, ClipboardList, Wallet } from 'lucide-react'
+import { AlertCircle, ArrowRight, CalendarClock, CheckCircle2, ClipboardCheck, ClipboardList, FileSignature, Wallet } from 'lucide-react'
 import StatusBadge from '@/components/work-orders/StatusBadge'
 import { formatPeso } from '@/lib/costing'
 import type { TenantHomeData } from '@/lib/tenant-home'
 import { upcomingDateLabel } from '@/lib/tenant-home'
-import { cn } from '@/lib/utils'
+import { cn, formatPHTDateTime } from '@/lib/utils'
 
 /** The Tenant Portal Home's side cards (D35). Server components; each links to the page with the details. */
 
@@ -146,6 +146,40 @@ export function ActiveRequestsCard({ active }: { active: TenantHomeData['active'
                     <span className="block truncate text-xs text-gray-500">{item.description ?? 'No description'}</span>
                   </span>
                   <StatusBadge status={item.status} />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Card>
+  )
+}
+
+export function PendingFormsCard({ forms }: { forms: NonNullable<TenantHomeData['forms']> }) {
+  const count = forms.actionable.length
+  return (
+    <Card title="Pending forms" icon={FileSignature} href={forms.href} linkLabel={count || forms.pending ? 'View all' : 'Open forms'}>
+      {count === 0 ? (
+        <Empty>{forms.pending ? `No forms to fill in. ${forms.pending} waiting for the property's review.` : 'No forms to fill in.'}</Empty>
+      ) : (
+        <>
+          <p className="text-xs text-gray-500">
+            <span className="text-xl font-bold text-gray-900">{count}</span> to fill in or revise
+            {forms.pending > 0 && <> · {forms.pending} under review</>}
+          </p>
+          <ul className="mt-2 divide-y divide-gray-100">
+            {forms.actionable.slice(0, 4).map((item) => (
+              <li key={item.id}>
+                <Link href={item.href} className="flex items-center justify-between gap-2 py-2 hover:text-green-700">
+                  <span className="min-w-0">
+                    <span className="block truncate text-xs font-medium text-gray-900">{item.name}</span>
+                    <span className={cn('block truncate text-xs', item.overdue ? 'font-medium text-red-700' : 'text-gray-500')}>
+                      {item.statusLabel}
+                      {item.dueAt ? ` · ${item.overdue ? 'overdue' : `due ${formatPHTDateTime(item.dueAt)}`}` : ''}
+                    </span>
+                  </span>
+                  <ArrowRight className="h-4 w-4 shrink-0 text-gray-300" aria-hidden="true" />
                 </Link>
               </li>
             ))}
