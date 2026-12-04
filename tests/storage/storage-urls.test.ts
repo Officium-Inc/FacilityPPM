@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import {
+  announcementFileUrl,
   fileOwnerFromPath,
   fileRouteUrl,
   parseStorageUrl,
@@ -99,5 +100,30 @@ describe('fileOwnerFromPath', () => {
     expect(fileOwnerFromPath('receipts/no-id.pdf')).toBeNull()
     expect(fileOwnerFromPath(`service-reports/not-a-uuid/${MEMBER}/x.webp`)).toBeNull()
     expect(fileOwnerFromPath(`${PROPERTY}/${WORK_ORDER}/deeper/x.webp`)).toBeNull()
+  })
+})
+
+describe('announcement files', () => {
+  const ANNOUNCEMENT = '44444444-4444-4444-8444-444444444444'
+
+  it('owns announcements/<property>/<announcement>/<file> and never reads it as a work order file', () => {
+    expect(fileOwnerFromPath(`announcements/${PROPERTY}/${ANNOUNCEMENT}/1-x.webp`)).toEqual({
+      kind: 'announcement',
+      propertyId: PROPERTY,
+      announcementId: ANNOUNCEMENT,
+    })
+    expect(fileOwnerFromPath(`announcements/${PROPERTY}/${ANNOUNCEMENT}`)).toBeNull()
+    expect(fileOwnerFromPath(`announcements/${PROPERTY}/${ANNOUNCEMENT}/deeper/x.pdf`)).toBeNull()
+    expect(fileOwnerFromPath(`announcements/not-a-uuid/${ANNOUNCEMENT}/x.pdf`)).toBeNull()
+  })
+
+  it('accepts only files of the same announcement as its images and attachments', () => {
+    const path = `announcements/${PROPERTY}/${ANNOUNCEMENT}/1-x.webp`
+    expect(announcementFileUrl(`/api/files/receipts/${path}`, PROPERTY, ANNOUNCEMENT)).toBe(stored(path))
+    expect(announcementFileUrl(stored(path), PROPERTY, ANNOUNCEMENT)).toBe(stored(path))
+    expect(announcementFileUrl(stored(path), PROPERTY, WORK_ORDER)).toBeNull()
+    expect(announcementFileUrl(stored(path, 'evidence'), PROPERTY, ANNOUNCEMENT)).toBeNull()
+    expect(announcementFileUrl(stored(`${PROPERTY}/${ANNOUNCEMENT}/x.webp`), PROPERTY, ANNOUNCEMENT)).toBeNull()
+    expect(announcementFileUrl('https://evil.example.com/x.png', PROPERTY, ANNOUNCEMENT)).toBeNull()
   })
 })

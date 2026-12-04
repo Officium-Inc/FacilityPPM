@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { LogOut, Bell, ChevronDown, Check, ArrowLeftRight, AtSign, ExternalLink, Building2 } from 'lucide-react'
+import { LogOut, Bell, ChevronDown, Check, ArrowLeftRight, AtSign, ExternalLink, Building2, FileText, Megaphone, MessageSquare } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { formatPHT } from '@/lib/utils'
 import { progress } from '@/lib/progress/store'
@@ -272,13 +272,7 @@ export default function TopbarClient({
                       onClick={() => handleNotifClick(n)}
                       className={`w-full text-left px-4 py-3 hover:bg-gray-50 transition-colors flex gap-3 ${!n.read ? 'bg-blue-50/50' : ''}`}
                     >
-                      <div className={`flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center mt-0.5 ${n.type === 'mention' ? 'bg-blue-100' : 'bg-gray-100'}`}>
-                        {n.type === 'mention' ? (
-                          <AtSign className="w-3.5 h-3.5 text-blue-600" />
-                        ) : (
-                          <Bell className="w-3.5 h-3.5 text-gray-500" />
-                        )}
-                      </div>
+                      <NotificationIcon type={n.type} />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-start justify-between gap-2">
                           <p className={`text-sm leading-snug ${!n.read ? 'font-semibold text-gray-900' : 'font-medium text-gray-700'}`}>
@@ -314,5 +308,21 @@ export default function TopbarClient({
         </button>
       </div>
     </header>
+  )
+}
+
+const NOTIFICATION_ICONS: Record<string, { icon: React.ElementType; className: string }> = {
+  mention: { icon: AtSign, className: 'bg-blue-100 text-blue-600' },
+  announcement: { icon: Megaphone, className: 'bg-green-100 text-green-700' },
+  comment: { icon: MessageSquare, className: 'bg-sky-100 text-sky-700' },
+  form: { icon: FileText, className: 'bg-amber-100 text-amber-700' },
+}
+
+function NotificationIcon({ type }: { type: string }) {
+  const { icon: Icon, className } = NOTIFICATION_ICONS[type] ?? { icon: Bell, className: 'bg-gray-100 text-gray-500' }
+  return (
+    <div className={`mt-0.5 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full ${className}`} aria-hidden="true">
+      <Icon className="h-3.5 w-3.5" />
+    </div>
   )
 }

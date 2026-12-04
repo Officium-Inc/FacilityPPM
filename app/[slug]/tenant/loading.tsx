@@ -1,5 +1,5 @@
-import { DashboardSkeleton } from '@/components/layout/PageSkeletons'
+import { FeedSkeleton } from '@/components/layout/PageSkeletons'
 
 export default function TenantLoading() {
-  return <DashboardSkeleton label="Loading tenant portal…" />
+  return <FeedSkeleton label="Loading tenant portal…" />
 }

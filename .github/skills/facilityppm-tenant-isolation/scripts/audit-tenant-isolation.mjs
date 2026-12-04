@@ -54,6 +54,8 @@ const KNOWN_HELPERS = {
   // Org portal routes (/api/org/[orgSlug]/…): active Org Admin + usable organization license (D30)
   authorizeOrg: { authz: true },
   authorizeTenantSubmit: { authz: true },
+  // lib/announcements/server.ts: authorizeForSlug + the announcement's property, tenant visibility (D35)
+  authorizeAnnouncement: { authz: true },
   requireMondayPropertyAdmin: { authn: true, authz: true, service: true },
   // lib/approval-rules.ts + lib/approvals.ts: link expiry (when enforced) and one conditional, single-use decision
   costingDecisionBlocker: { tokenExpiry: true, tokenSingleUse: true },

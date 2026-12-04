@@ -129,6 +129,8 @@ export type FileOwner =
   | { kind: 'serviceReport'; propertyId: string; memberId: string | null }
   /** The property's report logo (Report Settings), printed on every service report of the property. */
   | { kind: 'propertyBranding'; propertyId: string }
+  /** An image or attachment of an announcement (D35). */
+  | { kind: 'announcement'; propertyId: string; announcementId: string }
 
 /**
  * Which record a stored file belongs to, from its path. Paths written by the app:
@@ -138,11 +140,18 @@ export type FileOwner =
  *   `audit-reports/<WO number>-<work order>.pdf` audit reports
  *   `service-reports/<property>/<member>/<file>` tenant photos (older: without `<member>`)
  *   `branding/<property>/<file>`                 report logo (Report Settings)
+ *   `announcements/<property>/<announcement>/<file>`   announcement images and attachments
+ * Prefixed shapes are checked first, so they are never mistaken for work order files.
  */
 export function fileOwnerFromPath(path: string): FileOwner | null {
   const segments = path.split('/')
   const [first, second, third] = segments
 
+  if (first === 'announcements') {
+    return segments.length === 4 && UUID.test(second) && UUID.test(third)
+      ? { kind: 'announcement', propertyId: second.toLowerCase(), announcementId: third.toLowerCase() }
+      : null
+  }
   if (first === 'branding') {
     return segments.length === 3 && UUID.test(second) ? { kind: 'propertyBranding', propertyId: second.toLowerCase() } : null
   }
@@ -162,4 +171,21 @@ export function fileOwnerFromPath(path: string): FileOwner | null {
   }
   if (segments.length === 2 && UUID.test(first)) return { kind: 'workOrder', workOrderId: first.toLowerCase(), propertyId: null }
   return null
+}
+
+/** Storage path prefix of one announcement's files (images and attachments). */
+export function announcementFilePrefix(propertyId: string, announcementId: string) {
+  return `announcements/${propertyId}/${announcementId}/`
+}
+
+/**
+ * The stored URL of an announcement file from a stored or file-route URL, or null when it is not a file of that
+ * announcement (images in the rich text and attachments must come from its own uploads).
+ */
+export function announcementFileUrl(url: unknown, propertyId: string, announcementId: string): string | null {
+  const ref = parseStorageUrl(url)
+  if (!ref || ref.bucket !== 'receipts') return null
+  if (!ref.path.startsWith(announcementFilePrefix(propertyId, announcementId))) return null
+  const owner = fileOwnerFromPath(ref.path)
+  return owner?.kind === 'announcement' ? storedFileUrl(ref) : null
 }

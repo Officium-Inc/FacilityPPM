@@ -11,7 +11,7 @@ import {
   ClipboardCheck,
   ClipboardList,
   Clock,
-  LayoutDashboard,
+  Home,
   Menu,
   Settings,
   X,
@@ -34,7 +34,7 @@ export default function TenantSidebar({
 
   // Work permits, gate passes, bills and visitors are not built yet, so they stay out of the menu
   const nav = useMemo<NavItem[]>(() => [
-    { href: base, label: 'Dashboard', icon: LayoutDashboard },
+    { href: base, label: 'Home', icon: Home },
     {
       href: `${base}/service-requests`,
       label: 'Service Report',
@@ -65,7 +65,7 @@ export default function TenantSidebar({
   return (
     <>
       <aside className="hidden h-dvh w-64 shrink-0 flex-col bg-gray-900 md:flex">
-        <Brand propertyName={propertyName} />
+        <Brand propertyName={propertyName} href={base} />
         <TenantNav nav={nav} pathname={pathname} base={base} />
         <Footer />
       </aside>
@@ -102,7 +102,9 @@ export default function TenantSidebar({
           )}
         >
           <div className="flex items-center justify-between border-b border-gray-700/50 px-5 py-4">
-            <BrandInner propertyName={propertyName} />
+            <Link href={base} className="min-w-0 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-green-500">
+              <BrandInner propertyName={propertyName} />
+            </Link>
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
@@ -120,11 +122,12 @@ export default function TenantSidebar({
   )
 }
 
-function Brand({ propertyName }: { propertyName: string }) {
+/** The Tenant360 logo: goes to Home. */
+function Brand({ propertyName, href }: { propertyName: string; href: string }) {
   return (
-    <div className="border-b border-gray-700/50 px-6 py-5">
+    <Link href={href} className="block border-b border-gray-700/50 px-6 py-5 transition-colors hover:bg-gray-800/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-green-500" aria-label={`Tenant360 ${propertyName} — Home`}>
       <BrandInner propertyName={propertyName} />
-    </div>
+    </Link>
   )
 }
 

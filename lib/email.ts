@@ -390,3 +390,59 @@ export async function sendCancellationEmail({
     `,
   })
 }
+
+/**
+ * An announcement to its email recipients (D35). Recipients are in BCC (they never see each other's addresses);
+ * callers send batches of at most 50. `bodyHtml` must already be escaped (lib/rich-text/email.ts).
+ */
+export async function sendAnnouncementEmail({
+  bcc,
+  propertyName,
+  title,
+  authorName,
+  bodyHtml,
+  bodyText,
+  postUrl,
+  attachmentCount,
+}: {
+  bcc: string[]
+  propertyName: string
+  title: string
+  authorName: string | null
+  bodyHtml: string
+  bodyText: string
+  postUrl: string
+  attachmentCount: number
+}) {
+  const transporter = createTransporter()
+  const from = process.env.GMAIL_USER as string
+  await transporter.sendMail({
+    from: { name: `${propertyName} via Tenant360`.slice(0, 120), address: from },
+    to: { name: `${propertyName} tenants`.slice(0, 120), address: from },
+    bcc,
+    subject: `${title} — ${propertyName}`,
+    text: `${title}\n\n${bodyText}\n\n${attachmentCount ? `${attachmentCount} attachment(s) in the Tenant Portal.\n` : ''}Read it in the Tenant Portal: ${postUrl}`,
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+        <div style="background: #15803d; padding: 24px; text-align: center;">
+          <h1 style="color: white; margin: 0; font-size: 22px;">Tenant360</h1>
+          <p style="color: #bbf7d0; margin: 4px 0 0;">Announcement from ${escapeHtml(propertyName)}</p>
+        </div>
+        <div style="padding: 32px 24px; background: #f9fafb;">
+          <h2 style="margin: 0 0 4px; color: #111827; font-size: 20px;">${escapeHtml(title)}</h2>
+          ${authorName ? `<p style="margin: 0 0 20px; color: #6b7280; font-size: 13px;">Posted by ${escapeHtml(authorName)}</p>` : '<div style="height: 16px;"></div>'}
+          ${bodyHtml}
+          ${attachmentCount ? `<p style="color: #6b7280; font-size: 14px;">${attachmentCount} attachment${attachmentCount === 1 ? '' : 's'} in the Tenant Portal.</p>` : ''}
+          <div style="text-align: center; margin: 32px 0 8px;">
+            <a href="${safeHref(postUrl)}" style="background: #15803d; color: white; padding: 14px 28px; border-radius: 8px; text-decoration: none; font-size: 16px; font-weight: bold;">
+              Open in the Tenant Portal
+            </a>
+          </div>
+        </div>
+        <div style="padding: 16px 24px; background: #e5e7eb; text-align: center;">
+          <p style="color: #6b7280; font-size: 12px; margin: 0;">You receive this because your company is a tenant of ${escapeHtml(propertyName)}. © ${new Date().getFullYear()} Tenant360</p>
+        </div>
+      </div>
+    `,
+  })
+}

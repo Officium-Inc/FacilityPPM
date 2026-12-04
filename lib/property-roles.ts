@@ -7,6 +7,7 @@ import {
   type PropertyRole,
 } from '@/lib/authz/property-role'
 import type { SystemRoleKey } from '@/lib/authz/templates'
+import type { PermissionKey, Portal } from '@/lib/authz/catalog'
 
 /**
  * Property roles and role-based member lists (D32, D33). Server-only; callers must have authorized the caller
@@ -120,6 +121,28 @@ export async function loadTenantApprovers(service: Service, propertyId: string, 
   const members = await loadActiveMembersWithRoles(service, propertyId)
   return members
     .filter(({ row, role }) => role?.portal === 'tenant' && role.permissions['workRequest.approve'] && (!companyId || row.company_id === companyId))
+    .map(({ row }) => toOption(row))
+}
+
+/**
+ * Active members whose role holds `permission` (at any scope): staff or tenant-portal members, tenants optionally
+ * limited to some companies. Used for notifications (announcement audiences, staff alerts).
+ */
+export async function loadMembersWithPermission(
+  service: Service,
+  propertyId: string,
+  permission: PermissionKey,
+  options: { portal?: Portal; companyIds?: readonly string[] } = {}
+): Promise<MemberOption[]> {
+  const companies = options.companyIds ? new Set(options.companyIds) : null
+  const members = await loadActiveMembersWithRoles(service, propertyId)
+  return members
+    .filter(({ row, role }) => {
+      if (!role || !role.permissions[permission]) return false
+      if (options.portal && role.portal !== options.portal) return false
+      if (companies && role.portal === 'tenant' && (!row.company_id || !companies.has(row.company_id))) return false
+      return true
+    })
     .map(({ row }) => toOption(row))
 }
 

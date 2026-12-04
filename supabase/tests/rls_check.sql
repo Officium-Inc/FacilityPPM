@@ -1,5 +1,5 @@
 -- supabase/tests/rls_check.sql
--- Verifies the permission-driven RLS (migrations 022, 025, 026, 027, 029) against the data in this database. Run it on
+-- Verifies the permission-driven RLS (migrations 022, 025, 026, 027, 029, 030) against the data in this database. Run it on
 -- staging first: paste into the Supabase SQL Editor and run. It changes nothing: everything happens in a
 -- transaction that is rolled back. The result lists one row per failed check; an empty result means every check
 -- passed.
@@ -13,6 +13,9 @@
 --     company → only their company's; none → nothing (and nothing at all while a license is blocked)
 --   * maintenance data only with maintenance.view, the audit log only with audit.view, other members only with
 --     members.view, company contacts only with floors.view (tenants: their own company's)
+--   * announcements.view property → every announcement of the property; company → only published announcements
+--     whose time has come and whose audience includes their company, never the audience/recipient rows, and no
+--     other company's comments unless the property shows them (030)
 --   * nothing of another property, no invitations, no organization rows without org_ids, no Data API writes
 -- For each active Org Admin (up to 100) it impersonates them with only `org_ids` in the claims: their organization
 -- and its members, no other organization, and every work order of the organization's properties.
@@ -79,6 +82,8 @@ declare
   v_members text;
   v_audit text;
   v_floors text;
+  v_ann text;
+  v_ann_total bigint;
   v_tables text[] := array[
     'properties', 'sites', 'buildings', 'assets', 'roles', 'engineers', 'ppm_schedules', 'work_orders',
     'checklist_items', 'inventory_items', 'parts_used', 'audit_log', 'invitations', 'work_order_reports',
@@ -87,7 +92,10 @@ declare
     'floors', 'tenant_companies', 'floor_occupancies',
     'organizations', 'organization_members', 'organization_invitations',
     'permission_keys', 'property_roles', 'property_role_permissions',
-    'tenant_company_contacts'
+    'tenant_company_contacts',
+    'announcement_settings', 'announcements', 'announcement_companies', 'announcement_floors',
+    'announcement_attachments', 'announcement_recipients', 'announcement_reads', 'announcement_reactions',
+    'announcement_comments'
   ];
   v_table text;
 begin
@@ -135,6 +143,21 @@ begin
     v_members := pg_temp.grant_scope(m.role_id, 'members.view');
     v_audit := pg_temp.grant_scope(m.role_id, 'audit.view');
     v_floors := pg_temp.grant_scope(m.role_id, 'floors.view');
+    v_ann := pg_temp.grant_scope(m.role_id, 'announcements.view');
+
+    -- Announcements the member should see, counted as the superuser
+    select count(*) into v_ann_total
+    from public.announcements a
+    where a.property_id = m.property_id
+      and m.license_ok
+      and (
+        v_ann = 'property'
+        or (
+          v_ann = 'company' and m.company_id is not null
+          and a.status = 'published' and a.publish_at <= now()
+          and private.announcement_targets_company(a.id, a.audience_type, m.company_id)
+        )
+      );
 
     -- Work orders the member should see, counted as the superuser
     select count(*) into v_total
@@ -204,6 +227,40 @@ begin
       select count(*) into v_bad from public.audit_log;
       if v_bad > 0 then v_failed := v_failed || format('audit log visible without audit.view: %s', v_bad); end if;
     end if;
+    -- Announcements (030)
+    select count(*) into v_bad from public.announcements where property_id <> m.property_id;
+    if v_bad > 0 then v_failed := v_failed || format('other-property announcements visible: %s', v_bad); end if;
+    select count(*) into v_visible from public.announcements;
+    if v_visible <> v_ann_total then
+      v_failed := v_failed || format('sees %s announcements, expected %s (announcements.view: %s)', v_visible, v_ann_total, coalesce(v_ann, 'none'));
+    end if;
+    if m.portal = 'tenant' then
+      select count(*) into v_bad from public.announcements where status <> 'published' or publish_at > now();
+      if v_bad > 0 then v_failed := v_failed || format('drafts or scheduled announcements visible to a tenant: %s', v_bad); end if;
+      select count(*) into v_bad from public.announcement_companies;
+      if v_bad > 0 then v_failed := v_failed || format('announcement audiences visible to a tenant: %s', v_bad); end if;
+      select count(*) into v_bad from public.announcement_floors;
+      if v_bad > 0 then v_failed := v_failed || format('announcement floor audiences visible to a tenant: %s', v_bad); end if;
+      select count(*) into v_bad from public.announcement_recipients;
+      if v_bad > 0 then v_failed := v_failed || format('announcement recipients visible to a tenant: %s', v_bad); end if;
+      select count(*) into v_bad
+      from public.announcement_comments c
+      where c.author_company_id is not null
+        and c.author_company_id is distinct from m.company_id
+        and c.author_engineer_id is distinct from m.engineer_id
+        and c.property_id not in (select s.property_id from public.announcement_settings s where s.cross_company_visibility);
+      if v_bad > 0 then v_failed := v_failed || format('other companies'' comments visible: %s', v_bad); end if;
+      select count(*) into v_bad
+      from public.announcement_comments c
+      where (c.status <> 'visible' or c.deleted_at is not null) and c.author_engineer_id is distinct from m.engineer_id;
+      if v_bad > 0 then v_failed := v_failed || format('moderated or deleted comments of others visible: %s', v_bad); end if;
+    elsif not (m.license_ok and v_ann = 'property') then
+      select count(*) into v_bad from public.announcement_recipients;
+      if v_bad > 0 then v_failed := v_failed || format('announcement recipients visible without announcements.view: %s', v_bad); end if;
+      select count(*) into v_bad from public.announcement_comments;
+      if v_bad > 0 then v_failed := v_failed || format('announcement comments visible without announcements.view: %s', v_bad); end if;
+    end if;
+
     -- Company contacts (029): staff with floors.view, tenants only their own company's
     if m.portal = 'tenant' then
       select count(*) into v_bad from public.tenant_company_contacts where company_id is distinct from m.company_id;
@@ -240,6 +297,30 @@ begin
     begin
       execute 'update public.tenant_company_contacts set full_name = full_name where false';
       v_failed := v_failed || 'update on tenant_company_contacts allowed'::text;
+    exception when insufficient_privilege then
+      null; -- expected
+    end;
+    begin
+      execute 'update public.announcements set title = title where false';
+      v_failed := v_failed || 'update on announcements allowed'::text;
+    exception when insufficient_privilege then
+      null; -- expected
+    end;
+    begin
+      execute 'insert into public.announcement_reactions (announcement_id, property_id, engineer_id, reaction) values (null, null, null, ''like'')';
+      v_failed := v_failed || 'insert on announcement_reactions allowed'::text;
+    exception when insufficient_privilege then
+      null; -- expected
+    end;
+    begin
+      execute 'select public.claim_due_announcements(1)';
+      v_failed := v_failed || 'claim_due_announcements() callable by authenticated'::text;
+    exception when insufficient_privilege then
+      null; -- expected
+    end;
+    begin
+      execute 'select * from public.tenant_announcement_feed(null, null, false)';
+      v_failed := v_failed || 'tenant_announcement_feed() callable by authenticated'::text;
     exception when insufficient_privilege then
       null; -- expected
     end;

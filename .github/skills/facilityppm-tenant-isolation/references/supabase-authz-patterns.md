@@ -170,7 +170,9 @@ data tenants must not see.
 - Buckets are private with no storage policies (migration 023, D26); only the service role reads/writes.
 - Object paths: `<property>/<work order>/<file>`, `service-reports/<property>/<member>/<file>`,
   `receipts/<WO number>-<work order>.pdf`, `audit-reports/<WO number>-<work order>.pdf`,
-  `branding/<property>/<file>` (report logo: any active member of the property may load it).
+  `branding/<property>/<file>` (report logo: any active member of the property may load it),
+  `announcements/<property>/<announcement>/<file>` (staff with `announcements.view`; tenants only for posts they
+  can see, D35). Prefixed shapes are matched before the `<uuid>/<uuid>/<file>` work order shape.
   `fileOwnerFromPath()` (`lib/storage-urls.ts`) maps each shape to the owning record — extend it for new shapes.
 - The database keeps the public-object URL as an identifier. Browsers get:
   `withFileRouteUrls()` / `fileRouteUrl()` → `/api/files/<bucket>/<path>` (authorizes `workRequest.view`,
@@ -190,4 +192,6 @@ data tenants must not see.
 - [ ] New tables: RLS enabled + read-only role-aware policy in the same migration; `rls_check.sql` extended
 - [ ] Files: no stored URL reaches the browser unconverted; new path shapes in `fileOwnerFromPath()`
 - [ ] Token routes: hash only, expiry, atomic single use, minimal response, no token/hash in responses
+- [ ] Server-only SQL functions: `public`, `security invoker`, `set search_path = ''`, EXECUTE only for `service_role`
+- [ ] Policies that depend on another RLS table go through a `private` security definer helper (no recursion)
 - [ ] Audit script shows no new HIGH findings

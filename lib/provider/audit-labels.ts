@@ -1,4 +1,5 @@
 import { licenseDateInput } from '@/lib/provider/license'
+import { formatPHTDateTime } from '@/lib/utils'
 
 /** Human-readable lines for `audit_log` entries shown in the Provider Dashboard. */
 
@@ -52,6 +53,11 @@ const COMPANY_FIELD_LABELS: Record<string, string> = {
 function companyName(m: Record<string, unknown>) {
   const name = text(m.name)
   return name ? `"${name}"` : 'a tenant company'
+}
+
+function title(m: Record<string, unknown>) {
+  const value = text(m.title)
+  return value ? `"${value}"` : 'an announcement'
 }
 
 function contactKind(value: unknown) {
@@ -167,6 +173,32 @@ export function describeAuditEntry(entry: AuditLike): string {
       return `${contactKind(m.kind)} ${text(m.contact_name) ?? ''} of ${companyName(m)} updated`
     case 'company.contact_removed':
       return `${contactKind(m.kind)} ${text(m.contact_name) ?? ''} removed from ${companyName(m)}`
+    case 'announcement.published':
+      return `Announcement ${title(m)} published`
+    case 'announcement.scheduled':
+      return `Announcement ${title(m)} scheduled${text(m.publish_at) ? ` for ${formatPHTDateTime(text(m.publish_at))}` : ''}`
+    case 'announcement.unscheduled':
+      return `Announcement ${title(m)} returned to draft`
+    case 'announcement.edited':
+      return `Announcement ${title(m)} edited after publishing`
+    case 'announcement.archived':
+      return `Announcement ${title(m)} archived`
+    case 'announcement.unarchived':
+      return `Announcement ${title(m)} restored`
+    case 'announcement.pinned':
+      return `Announcement ${title(m)} pinned`
+    case 'announcement.unpinned':
+      return `Announcement ${title(m)} unpinned`
+    case 'announcement.deleted':
+      return `Draft announcement ${title(m)} deleted`
+    case 'announcement.comment_hidden':
+    case 'announcement.comment_removed':
+    case 'announcement.comment_shown': {
+      const verb = entry.action === 'announcement.comment_hidden' ? 'hidden' : entry.action === 'announcement.comment_removed' ? 'removed' : 'shown again'
+      return `Comment by ${text(m.comment_author) ?? 'a tenant'} on ${title(m)} ${verb}${text(m.reason) ? ` — ${m.reason}` : ''}`
+    }
+    case 'announcement_settings.updated':
+      return 'Announcement settings updated'
     case 'company.setup_completed':
       return `${companyName(m)} completed its company profile (first-time setup)`
     default:

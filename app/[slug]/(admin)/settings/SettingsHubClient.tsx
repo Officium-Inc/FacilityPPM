@@ -14,6 +14,7 @@ import {
   Building2,
   FileText,
   History,
+  Megaphone,
 } from 'lucide-react'
 
 interface Props {
@@ -25,6 +26,9 @@ interface Props {
   canEditProfile: boolean
   /** audit.view: the property's activity log. */
   canViewAudit: boolean
+  /** announcements.view / .manage: Announcement Settings (D35). */
+  canViewAnnouncements: boolean
+  canManageAnnouncements: boolean
 }
 
 interface HubItem {
@@ -49,6 +53,8 @@ export default function SettingsHubClient({
   canManageSettings,
   canEditProfile,
   canViewAudit,
+  canViewAnnouncements,
+  canManageAnnouncements,
 }: Props) {
   const [query, setQuery] = useState('')
 
@@ -90,6 +96,24 @@ export default function SettingsHubClient({
           },
         ],
       },
+      ...(canViewAnnouncements
+        ? [
+            {
+              title: 'Communication',
+              items: [
+                {
+                  key: 'announcements',
+                  label: 'Announcement Settings',
+                  description: 'Reactions, comments, moderation and visibility of announcements on the Tenant Portal',
+                  href: `/${slug}/settings/announcements`,
+                  icon: Megaphone,
+                  iconClass: 'bg-emerald-50 text-emerald-600',
+                  meta: canManageAnnouncements ? undefined : 'View only',
+                },
+              ],
+            },
+          ]
+        : []),
       {
         title: 'Team & Access',
         items: [
@@ -156,7 +180,7 @@ export default function SettingsHubClient({
         ],
       },
     ],
-    [slug, memberCount, pendingInviteCount, canManageSettings, canEditProfile, canViewAudit]
+    [slug, memberCount, pendingInviteCount, canManageSettings, canEditProfile, canViewAudit, canViewAnnouncements, canManageAnnouncements]
   )
 
   const q = query.trim().toLowerCase()

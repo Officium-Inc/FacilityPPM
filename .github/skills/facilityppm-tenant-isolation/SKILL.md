@@ -95,7 +95,10 @@ Details, code templates and RLS templates: [supabase-authz-patterns.md](./refere
 6. Fix one finding at a time, keep behavior for legitimate roles, and re-run the script.
 
 Suppressing a reviewed false positive: add `// audit-allow: <reason>` inside the handler (or
-`// audit-allow-file: <reason>` near the top of the file). Always include the reason.
+`// audit-allow-file: <reason>` near the top of the file). Always include the reason. Reviewed exceptions today: the
+sign-out and switch-property routes, and `/api/cron/dispatch` (machine endpoint, CRON_SECRET bearer, D36). Project
+authz helpers the script knows (`KNOWN_HELPERS`) include `authorizeAnnouncement` (D35); add new helpers there
+rather than suppressing.
 
 ## Known sharp edges (after the rewrite, verified 2026-11-05)
 

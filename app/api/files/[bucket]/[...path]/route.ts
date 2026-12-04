@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { authorize, requireSession, type Session } from '@/lib/authz/guard'
 import { WORK_ORDER_SCOPE_COLUMNS } from '@/lib/authz/records'
 import { fileOwnerFromPath, storedFileUrl, toStorageRef } from '@/lib/storage-urls'
+import { isVisibleToTenant, loadAnnouncement } from '@/lib/announcements/server'
 
 interface Params {
   params: Promise<{ bucket: string; path: string[] }>
@@ -28,7 +29,8 @@ async function authorizeWorkOrderFile(session: Session, workOrderId: string, pro
 /**
  * Serves a file from the private storage buckets (migration 023): the caller must be allowed to view the
  * work order the file belongs to (or be the tenant who uploaded a photo for a report not submitted yet, or a
- * member of the property for its report logo). Redirects to a short-lived signed URL.
+ * member of the property for its report logo, or in the audience of an announcement for its files). Redirects to
+ * a short-lived signed URL.
  */
 export async function GET(_request: NextRequest, { params }: Params) {
   const { bucket, path } = await params
@@ -40,6 +42,9 @@ export async function GET(_request: NextRequest, { params }: Params) {
   const session = await requireSession()
   if (!session.ok) return session.response
 
+  // Files that are not images or PDFs are offered as downloads under their original name
+  let downloadName: string | undefined
+
   if (owner.kind === 'workOrder') {
     const access = await authorizeWorkOrderFile(session, owner.workOrderId, owner.propertyId)
     if (!access.ok) return access.response
@@ -50,6 +55,24 @@ export async function GET(_request: NextRequest, { params }: Params) {
       const tenant = await authorize(session, 'portal.tenant', { propertyId: owner.propertyId })
       if (!tenant.ok) return notFound()
     }
+  } else if (owner.kind === 'announcement') {
+    // Staff with announcements.view; tenants only for announcements they can see (D35). Drafts stay staff-only.
+    const access = await authorize(session, 'announcements.view', { propertyId: owner.propertyId })
+    if (!access.ok) return notFound()
+    const announcement = await loadAnnouncement(session.service, owner.propertyId, owner.announcementId)
+    if (!announcement) return notFound()
+    if (access.actor.kind === 'member' && access.actor.portal === 'tenant' && !(await isVisibleToTenant(session.service, access.actor, announcement))) {
+      return notFound()
+    }
+    const { data: attachment } = await session.service
+      .from('announcement_attachments')
+      .select('kind, file_name, mime_type')
+      .eq('announcement_id', owner.announcementId)
+      .eq('file_url', storedFileUrl(ref))
+      .maybeSingle()
+    if (!attachment) return notFound()
+    const mime = String(attachment.mime_type)
+    if (!mime.startsWith('image/') && mime !== 'application/pdf') downloadName = String(attachment.file_name)
   } else {
     // Once the report is submitted, the photo belongs to its work order.
     // photo_urls is jsonb: pass a JSON array (an array argument would be sent as a Postgres array literal).
@@ -73,7 +96,9 @@ export async function GET(_request: NextRequest, { params }: Params) {
     }
   }
 
-  const { data, error } = await session.service.storage.from(ref.bucket).createSignedUrl(ref.path, SIGNED_URL_SECONDS)
+  const { data, error } = await session.service.storage
+    .from(ref.bucket)
+    .createSignedUrl(ref.path, SIGNED_URL_SECONDS, downloadName ? { download: downloadName } : undefined)
   if (error || !data?.signedUrl) return notFound()
 
   const response = NextResponse.redirect(data.signedUrl, 302)

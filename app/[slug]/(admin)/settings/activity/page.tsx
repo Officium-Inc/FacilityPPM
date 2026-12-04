@@ -60,6 +60,7 @@ export default async function ActivityLogPage({ params, searchParams }: Props) {
   function entityLink(row: AuditRow) {
     if (row.entity_type === 'tenant_company' && row.entity_id) return `/${slug}/companies/${row.entity_id}`
     if (row.entity_type === 'work_order' && row.entity_id) return `/${slug}/work-orders/${row.entity_id}`
+    if (row.entity_type === 'announcement' && row.entity_id && row.action !== 'announcement.deleted') return `/${slug}/announcements/${row.entity_id}`
     return null
   }
 

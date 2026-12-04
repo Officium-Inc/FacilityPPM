@@ -39,7 +39,9 @@ changes to routes, pages or config.
 | Database | Supabase (PostgreSQL) with Row Level Security |
 | Auth | `@supabase/ssr` + `@supabase/supabase-js` |
 | Storage | Supabase Storage, **private** buckets (`receipts`; legacy `evidence`) |
-| Email | nodemailer over Gmail (`lib/email.ts`) — invitations, sign-off and cost approval links, receipts |
+| Email | nodemailer over Gmail (`lib/email.ts`) — invitations, sign-off and cost approval links, receipts, announcements (BCC batches) |
+| Rich text | Tiptap 3 (`components/rich-text/RichTextEditor.tsx`, loaded only on the announcement editor); stored as JSON, whitelisted by `lib/rich-text/schema.ts`, rendered without HTML |
+| Scheduler | Supabase pg_cron + pg_net → `/api/cron/dispatch` every 5 minutes (`supabase/ops/schedule_dispatch.sql`) |
 | PDF | `@react-pdf/renderer` (server-side, uploaded to Supabase Storage) |
 | Tests | Vitest (`tests/**`) |
 | Config | `next.config.mjs` (ESM) — `output: 'standalone'` |
@@ -62,7 +64,7 @@ holds the license; only Platform Admin creates organizations and properties (D29
 
 Who may do what is defined in
 [`.github/skills/facilityppm-tenant-isolation/references/portal-role-matrix.md`](.github/skills/facilityppm-tenant-isolation/references/portal-role-matrix.md)
-(the matrix + decision log D1–D34) and implemented in `lib/authz/` (custom property roles: catalog, templates,
+(the matrix + decision log D1–D37) and implemented in `lib/authz/` (custom property roles: catalog, templates,
 `can()`, escalation) and `lib/org/roles.ts` (Org Admins). **Deny by default.** The UI says "Platform Admin"; routes and
 `app_metadata.role` keep `provider`.
 
@@ -92,11 +94,14 @@ app/
       page.tsx                    Dashboard overview
       work-orders/  fault-reports/  waived-orders/  floors/  engineers/
       companies/                  Tenant Companies: list (search, filters) and company profile pages (D34)
+      announcements/              Announcements: list, editor ([id]/edit), post with delivery/readership/comments (D35)
       assets/  schedules/  reports/  settings/   (settings/roles: Roles & Permissions; settings/report: Report Settings;
-                                  settings/activity: Activity Log, audit.view)
+                                  settings/activity: Activity Log, audit.view; settings/announcements: Announcement Settings)
     tenant/                       Tenant Portal
       layout.tsx                  Tenant context; "not linked to a company" state (D19); first-time company setup
                                   dialog while the company profile is incomplete (D34)
+      page.tsx                    Home: announcement feed + action cards (approvals, costs, active requests, schedule)
+      announcements/[id]/         One announcement with its comments (bell and email links)
       service-requests/           Requests list, detail, in-portal approval/sign-off (/[id]/review)
       company/  settings/
       bills/  request-forms/  visitors/   Placeholders, hidden from the menu
@@ -106,7 +111,9 @@ app/
     service-requests/             Tenant submission + photo upload
     properties/[slug]/            Everything scoped to one property (authorizeForSlug, D31): floors, companies
                                   (+ contacts, members), occupancy, members (+ invite), assets, details (property profile),
-                                  tenant/company-setup (the tenant's first-time setup, D34),
+                                  tenant/company-setup (the tenant's first-time setup, D34), announcements (CRUD,
+                                  publish, pin, archive, attachments, feed, reads, reaction, comments, moderate),
+                                  announcement-settings,
                                   fault-reports (on behalf), work-orders (PPM), notifications, me (own profile),
                                   roles, report-settings (+ logo, preview), integrations/monday/*
     org/[orgSlug]/                Org portal API (authorizeOrg): profile, members, invitations
@@ -114,6 +121,7 @@ app/
     provider/properties/          Platform Admin: create property in an organization, members, invitations
     sign-off/[token]  costing-approval/[token]  invite/[token]   Public token endpoints (invite: property or org)
     pdf/[workOrderId]/            Receipt, costing, service report and audit PDFs (authenticated)
+    cron/dispatch/                Scheduler endpoint (CRON_SECRET bearer): due announcements, pending emails (D36)
     engineers/active-check/       Login: rebuild access lists, answer the starting page
     switch-property/  auth/
 components/
@@ -122,7 +130,11 @@ components/
   progress/                       TopProgressBar (root layout), useProgressRouter() (useRouter with the top bar)
   layout/                         Sidebar, Topbar, PageSkeletons (Dashboard/List/Detail/Settings/Form skeletons
                                   for loading.tsx)
-  dashboard/  work-orders/  tenant/  sign-off/  provider/  org/  settings/  pdf/
+  rich-text/                      RichTextEditor (Tiptap, admin only, next/dynamic), RichTextView (React renderer)
+  announcements/                  AnnouncementCard, CommentThread, ReactionBar, AttachmentList (shared admin/tenant)
+  tenant/home/                    Home feed (infinite scroll, read tracking), side cards, auto refresh
+  dashboard/                      MonthCalendar (events), PpmCalendar
+  work-orders/  tenant/  sign-off/  provider/  org/  settings/  pdf/
 lib/
   progress/                       Top bar state (store.ts), click/request filters (links.ts), fetch tracking,
                                   uploadWithProgress() (XHR, determinate progress) — client-safe
@@ -165,6 +177,13 @@ lib/
   company-profile.ts              Tenant company profile: fields, validation, setup completeness (client-safe, D34)
   company-profile-server.ts       loadCompanyProfile(), markSetupCompleteIfReady(), tenantSetupBlock() (server)
   audit.ts                        logAudit(): one audit_log row per administrative action (never throws)
+  announcements/                  settings.ts, visibility.ts, input.ts, types.ts (client-safe); server.ts
+                                  (authorizeAnnouncement, audience), feed.ts (Home feed, comments), dispatch.ts (D35, D36)
+  rich-text/                      schema.ts (whitelist parser, plain text), email.ts (escaped email HTML)
+  notifications.ts                notify() with dedupe keys, tenantLink()/staffLink() (D36)
+  html.ts, time.ts, cron.ts       escapeHtml/safeHref; PHT datetime inputs; CRON_SECRET check
+  file-sniff.ts                   Upload type from the file's bytes (never the browser's content type)
+  tenant-home.ts                  The Tenant Home side cards' data
   tenant.ts, tenant-submit.ts     Tenant Portal context and submission rules
   provider/                       Licenses, accounts, activity, audit labels, support view
   email.ts                        nodemailer utilities
@@ -172,10 +191,12 @@ lib/
 types/
   index.ts                        Shared TypeScript interfaces
 supabase/
-  migrations/                     001–029, applied manually in order (see Migrations)
+  migrations/                     001–030, applied manually in order (see Migrations)
+  ops/schedule_dispatch.sql       pg_cron job for /api/cron/dispatch (per environment, not a migration)
   tests/rls_check.sql             RLS verification script for the SQL Editor
 tests/                            Vitest: authz matrix, approval rules, licenses, Org Admin rules, access lists,
-                                  storage URLs, tokens
+                                  storage URLs, tokens, announcements, rich text; helpers/migrations.ts reads the
+                                  CATALOG/TEMPLATES/BACKFILL blocks of every migration
 middleware.ts                     Next.js middleware (imports from lib/supabase/middleware.ts)
 ```
 
@@ -287,9 +308,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 | Tenant submission | `authorizeTenantSubmit(session, slug)` (`lib/tenant-submit.ts`; the slug is required) |
 | Client component (show/hide only) | `can(actor, action, record?)` / `canOrg(actor, action)` — UX only, the server check is the control |
 
-A new permission (module) goes into `lib/authz/catalog.ts`, a new migration's `permission_keys` upsert (the
-Administrator role gets it automatically), the matrix file and `tests/authz/*` (the catalog test compares the code
-with migration 026's seed). Providers are read-only inside a property (D2): set `provider: false` for any write
+A new permission (module) goes into `lib/authz/catalog.ts` (and its module into `MODULES`), the default grants into
+`lib/authz/templates.ts`, and a new migration with three marked blocks (see 030): `-- CATALOG:BEGIN/END` (the
+`permission_keys` upsert; the Administrator role gets every staff key automatically), `-- TEMPLATES:BEGIN/END` inside a
+`create or replace function private.seed_property_roles` (the **full** default list, for new properties) and
+`-- BACKFILL:BEGIN/END` (only the new default grants, for existing properties' default roles). `tests/authz/*` read
+every migration's blocks (`tests/helpers/migrations.ts`) and check that each BACKFILL equals the TEMPLATES change; add
+the keys to the MATRIX in `tests/authz/permissions.test.ts` and to the matrix file. Providers are read-only inside a property (D2): set `provider: false` for any write
 permission. Giving, editing and managing roles follows `lib/authz/escalation.ts` (strict subset; Administrators are
 exempt), and the last active Administrator of a property cannot be demoted, deactivated or removed. Org Admin operations (invite, change, remove) live in `lib/org/members.ts` and are shared
 by the Platform Admin and org portal routes, which authorize first.
@@ -426,7 +451,9 @@ import { cn } from '@/lib/utils'
 - Upload paths (`fileOwnerFromPath()` maps them to the owning work order):
   `<property>/<work order>/<file>` (work order files), `service-reports/<property>/<member>/<file>` (tenant photos),
   `receipts/<WO number>-<work order>.pdf`, `audit-reports/<WO number>-<work order>.pdf`,
-  `branding/<property>/<file>` (Report Settings logo; `/api/files` serves it to any active member of the property).
+  `branding/<property>/<file>` (Report Settings logo; `/api/files` serves it to any active member of the property),
+  `announcements/<property>/<announcement>/<file>` (announcement images and attachments; staff with
+  `announcements.view`, tenants only for announcements they can see; non-image files download under their name).
   **A new path shape must be added to `fileOwnerFromPath()`** or `/api/files` answers 404.
 - Upload routes return file-route URLs; URLs coming back from the browser are converted to the stored form and
   prefix-checked by `sanitizeWorkOrderFileUrls()` / `sanitizeServiceReportPhotoUrls()`.
@@ -476,6 +503,14 @@ create policy "Role-scoped read work_orders" on work_orders
   `checklist_items`, `approval_trail`, `service_ratings`) are readable exactly when the work order is.
 - `invitations`, `organization_invitations` and `property_monday_integrations` have no policies (service role
   only). Org Admins read their `organizations` row and its `organization_members`.
+- Announcements (030): `private.visible_announcement_ids()` (staff: `announcements.view` at property scope; tenants:
+  published, `publish_at <= now()`, audience includes their company — `announcement_targets_company()`), used by the
+  policies of `announcements`, attachments, comments and reactions so they never recurse. Audience, floor and
+  recipient rows are staff-only; tenants see other companies' comments and reactions only when the property's
+  `cross_company_visibility` is on.
+- **Server-only SQL functions** live in `public` as `security invoker` with `set search_path = ''`, EXECUTE revoked from
+  `public, anon, authenticated` and granted to `service_role` (e.g. `complete_company_setup`, `claim_due_announcements`,
+  `tenant_announcement_feed`); call them with `service.rpc()` after authorizing.
 - **New table**: enable RLS and add a role-aware SELECT policy with the helpers in the same migration; no
   INSERT/UPDATE/DELETE policies.
 - Verify with `supabase/tests/rls_check.sql` in the SQL Editor (empty result = pass).
@@ -520,7 +555,14 @@ work_order_reports / work_order_costings / work_order_completion_evidence / work
 work_order_events / approval_trail / service_ratings / checklist_items   → work_order_id
 inventory_items   id, property_id, name, quantity
 parts_used        id, work_order_id, inventory_item_id
-notifications     id, engineer_id, read
+notifications     id, property_id, engineer_id, type ('mention'|'assignment'|'system'|'announcement'|'comment'|'form'),
+                  title, message, link, read, dedupe_key (030: unique per member)
+announcement_settings   property_id (PK), default_mode, reactions/comments/replies/edit/delete/moderation switches,
+                  reaction_types[], cross_company_visibility, notification switches (030)
+announcements     id, property_id, title, body (Tiptap JSON), body_text, status ('draft'|'published'|'archived'; scheduled =
+                  published with future publish_at), publish_at, pinned, audience_type ('all'|'companies'|'floors'),
+                  channels ('portal'|'email'|'both'), engagement_mode (null = default), author_name, dispatched_at
+announcement_companies / _floors / _attachments / _recipients / _reads / _reactions / _comments   → announcement_id
 audit_log         id, property_id, organization_id, action, entity_type, entity_id, metadata (actor_role)
 ```
 
@@ -553,8 +595,9 @@ Rewrite migrations and their deploy constraints:
 | `027_permission_rls.sql` | RLS on permission keys instead of role names (`my_grants()`, `scope_*()`), read policies for the role tables | Right after 026, then `rls_check.sql` (must be empty) |
 | `028_report_settings.sql` | Report Settings columns on `properties` (logo, title, subtitle, hidden sections) with CHECK constraints; no new table or policy | **Before** the Report Settings app (older apps ignore the columns; the new app shows defaults and cannot save without them) |
 | `029_company_profile.sql` | Tenant company profile columns, `tenant_company_contacts` (read policy like `tenant_companies`), `complete_company_setup()` (service role only) | **Before** the Tenant Companies app, then `rls_check.sql` (must be empty). After deploying, every company whose profile is incomplete asks its tenants for the first-time setup (D34): tell property administrators, who can also fill in profiles themselves |
+| `030_announcements.sql` | Announcement permission keys (module `communications`) with TEMPLATES/BACKFILL blocks, announcement tables and settings, `notifications.dedupe_key`, office MIME types on `receipts`, visibility helpers and policies, service-role RPCs (claim, feed) | **Before** the Announcements app, then `rls_check.sql` (must be empty). After deploying: set `CRON_SECRET` and run `supabase/ops/schedule_dispatch.sql` (scheduled posts still appear on time without it; their notifications and the remaining email batches wait for it) |
 
-The Tenant360 features continue with 030 (announcements) and 031 (tenant forms). The organization rebuild then
+The Tenant360 features continue with 031 (tenant forms). The organization rebuild then
 continues with 032 (units), 033 (assets on property), 034 (cleanup: drops the temporary triggers and the 022
 helpers) and 035 (destructive legacy drop: global `roles`, `engineers.role_id`, sites, buildings); see the rebuild
 plan. Each phase ships its own app version. Comments in the applied migrations 025–027 that name "030" (cleanup)
@@ -582,6 +625,11 @@ and "031" (legacy drop) mean 034 and 035.
 | A write lands in the wrong property with two tabs open | Routes acted on `app_metadata.property_id`, which the last opened tab sets | Property routes live under `/api/properties/[slug]/…` and use `authorizeForSlug` (D31) |
 | The Org Admin (or any office role) shows up in "Assigned to" | Pickers listed every active member | Assignment lists and routes accept only Service Group roles holding inspect/execute (`loadAssignableMembers`, `isEligibleAssignee`, D33) |
 | A custom role name shows a default label (e.g. "Engineer" → "Head Engineer") | Labels mapped names through the old aliases | `formatRoleName()` only maps lowercase machine keys; typed names show as typed |
+| `upsert(…, { onConflict })` fails with "no unique or exclusion constraint" | PostgREST cannot infer a partial unique index | Use a plain `unique (a, b)` constraint (NULLs stay distinct), e.g. `notifications_engineer_dedupe_key` |
+| `next build` fails: "… is not a valid Route export field" | A route file exported something other than HTTP handlers / route config | Keep constants unexported (or in `lib/`) |
+| A server page gets `undefined` for a constant exported by a `'use client'` file | Importing from a client module gives a client reference | Put shared constants and types in client-safe `lib/` modules (e.g. `lib/announcements/visibility.ts`, `types.ts`) |
+| `Type instantiation is excessively deep` on a supabase query passed to a generic helper | The select string literal makes supabase-js infer the row type | Build the query in its own variable, or type the column list as `string` |
+| A scheduled announcement appeared but nobody was notified | The scheduler is not set up (pg_cron) or `CRON_SECRET` differs | Visibility never waits for the scheduler; run `supabase/ops/schedule_dispatch.sql` and check `net._http_response` |
 | An Org Admin's Administrator row was edited from the property and then "restored" wrongly | Org-managed rows changed outside the organization | Property member routes answer 409 for rows with `org_member_id`; change Org Admins on the organization |
 
 ---
@@ -624,7 +672,18 @@ NEXT_PUBLIC_APP_URL               Canonical URL (email links, absolute file-rout
 GMAIL_USER, GMAIL_APP_PASSWORD    Outgoing email (nodemailer)
 MONDAY_CREDENTIAL_ENCRYPTION_KEY  Encrypts stored Monday.com API keys
 MONDAY_API_VERSION                Optional Monday.com API version override
+CRON_SECRET                       Bearer secret of /api/cron/dispatch (≥ 32 characters; same value in Supabase Vault)
+ANNOUNCEMENT_EMAIL_DAILY_CAP      Announcement emails per day, PHT (default 400; Gmail limits daily sending)
 ```
+
+### Scheduled jobs
+
+Supabase pg_cron calls `POST /api/cron/dispatch` every 5 minutes (`supabase/ops/schedule_dispatch.sql`, run once per
+environment after the app is deployed; the URL and secret live in Supabase Vault). The route checks
+`Authorization: Bearer <CRON_SECRET>`, then sends out published announcements whose time has come (bell notifications,
+recipients) and pending announcement emails in BCC batches of 50 within `ANNOUNCEMENT_EMAIL_DAILY_CAP`. Every step is
+claimed with a conditional update, so overlapping runs and retries never send twice. Publishing "now" dispatches
+immediately and sends the first email batch; the scheduler sends the rest.
 
 All stored in `.env.local` (not committed).
 
