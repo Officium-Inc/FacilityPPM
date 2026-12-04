@@ -80,7 +80,7 @@ export async function POST(request: NextRequest, { params }: Params) {
     return NextResponse.json({ error: 'A member with this email already exists in this property.' }, { status: 409 })
   }
 
-  // Tenant-portal members start without a company until linked on Floors & Tenants (D19)
+  // Tenant-portal members start without a company until linked on Floors & Units or the company page (D19)
   const { data, error } = await service.from('engineers').insert({
     property_id: propertyId,
     full_name: body.full_name.trim(),

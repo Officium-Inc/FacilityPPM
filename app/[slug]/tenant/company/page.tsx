@@ -1,6 +1,7 @@
 import { Building2, Info, Layers, ShieldAlert, User, UserCheck, Users } from 'lucide-react'
 import { getTenantCompany, getTenantCompanyProfile, getTenantPortalContext } from '@/lib/tenant'
 import { CompanyDetailsList, ContactCard, PrimaryContact } from '@/components/companies/CompanyProfileView'
+import { formatPHT } from '@/lib/utils'
 
 interface Props {
   params: Promise<{ slug: string }>
@@ -24,7 +25,7 @@ function Section({ title, icon: Icon, children, className }: { title: string; ic
 }
 
 /**
- * The tenant's company (read-only, D34): its profile, contacts, floors and the colleagues who share its
+ * The tenant's company (read-only, D34): its profile, contacts, leased units and the colleagues who share its
  * requests. After the first-time setup only the property management office changes these details.
  */
 export default async function TenantCompanyPage({ params }: Props) {
@@ -32,7 +33,7 @@ export default async function TenantCompanyPage({ params }: Props) {
   const context = await getTenantPortalContext(slug)
   const [companyContext, profile] = await Promise.all([getTenantCompany(context), getTenantCompanyProfile(context)])
   if (!companyContext) return null
-  const { company, floors } = companyContext
+  const { company, units } = companyContext
   const contacts = profile?.contacts ?? []
   const representatives = contacts.filter((contact) => contact.kind === 'representative')
   const emergency = contacts.filter((contact) => contact.kind === 'emergency')
@@ -98,15 +99,18 @@ export default async function TenantCompanyPage({ params }: Props) {
         </div>
 
         <div className="space-y-6">
-          <Section title="Floors" icon={Layers}>
-            {floors.length === 0 ? (
-              <p className="text-sm text-gray-500">No floor is assigned to your company yet. Contact the property management office.</p>
+          <Section title="Units" icon={Layers}>
+            {units.length === 0 ? (
+              <p className="text-sm text-gray-500">No unit is leased to your company yet. Contact the property management office.</p>
             ) : (
               <ul className="space-y-2">
-                {floors.map((floor) => (
-                  <li key={floor.id} className="flex items-center gap-2 text-sm text-gray-800">
-                    <Building2 className="h-4 w-4 text-green-700" aria-hidden="true" />
-                    {floor.label}
+                {units.map((unit) => (
+                  <li key={unit.id} className="flex items-start gap-2 text-sm text-gray-800">
+                    <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-green-700" aria-hidden="true" />
+                    <span>
+                      {unit.location}
+                      <span className="block text-xs text-gray-500">Since {formatPHT(`${unit.startsOn}T00:00:00+08:00`)}</span>
+                    </span>
                   </li>
                 ))}
               </ul>

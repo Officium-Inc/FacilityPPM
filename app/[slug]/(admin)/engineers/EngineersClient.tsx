@@ -420,7 +420,7 @@ export default function EngineersClient({ slug, engineers, roles, invitations: i
                               </div>
                             </form>
                             {roleById.get(editForm.property_role_id)?.portal === 'tenant' && role?.portal !== 'tenant' && (
-                              <p className="mt-2 text-xs text-gray-500">Link them to their company on the Floors &amp; Tenants page after saving.</p>
+                              <p className="mt-2 text-xs text-gray-500">Link them to their company on the Floors &amp; Units page after saving.</p>
                             )}
                           </td>
                         </tr>

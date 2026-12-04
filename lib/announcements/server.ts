@@ -4,6 +4,7 @@ import { authorizeForSlug, type Denied, type Session } from '@/lib/authz/guard'
 import type { Actor } from '@/lib/authz/actor'
 import { can, type Action } from '@/lib/authz/permissions'
 import { announcementFileUrl, fileRouteUrl } from '@/lib/storage-urls'
+import { loadCompanyFloors } from '@/lib/structure'
 import { EMPTY_DOC, parseRichTextDoc, type RichTextDoc } from '@/lib/rich-text/schema'
 import { settingsFromRow, type AnnouncementSettings, type EngagementMode } from './settings'
 import type { ClientAttachment } from './types'
@@ -96,15 +97,9 @@ export async function loadAudienceTargets(service: Service, announcements: Array
   return targets
 }
 
-/** Floors a company occupies now. */
+/** Floors where a company leases a unit now (a floor audience reaches it, D39). */
 export async function loadCompanyFloorIds(service: Service, propertyId: string, companyId: string) {
-  const { data } = await service
-    .from('floor_occupancies')
-    .select('floor_id')
-    .eq('property_id', propertyId)
-    .eq('company_id', companyId)
-    .is('ends_on', null)
-  return (data ?? []).map((row) => row.floor_id as string)
+  return (await loadCompanyFloors(service, propertyId, companyId)).map((floor) => floor.id)
 }
 
 /** How a member sees comments and reactions: staff see everything, tenants their company (and management). */
@@ -202,13 +197,22 @@ export async function resolveAudienceCompanyIds(service: Service, announcement: 
   if (!targets) return []
   if (announcement.audience_type === 'companies') return targets.companyIds.filter((id) => activeIds.has(id))
   if (targets.floorIds.length === 0) return []
-  const { data: occupancies } = await service
-    .from('floor_occupancies')
+  // Companies leasing an active unit on one of the floors now (mirrors private.announcement_targets_company, 032)
+  const { data: units } = await service
+    .from('units')
+    .select('id')
+    .eq('property_id', announcement.property_id)
+    .eq('is_active', true)
+    .in('floor_id', targets.floorIds)
+  const unitIds = (units ?? []).map((row) => row.id as string)
+  if (unitIds.length === 0) return []
+  const { data: leases } = await service
+    .from('unit_occupancies')
     .select('company_id')
     .eq('property_id', announcement.property_id)
-    .in('floor_id', targets.floorIds)
+    .in('unit_id', unitIds)
     .is('ends_on', null)
-  return [...new Set((occupancies ?? []).map((row) => row.company_id as string))].filter((id) => activeIds.has(id))
+  return [...new Set((leases ?? []).map((row) => row.company_id as string))].filter((id) => activeIds.has(id))
 }
 
 /** The body for the browser: images point at the authenticated file route. */

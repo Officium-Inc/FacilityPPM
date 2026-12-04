@@ -18,7 +18,7 @@ export default function NewTenantServiceRequestModal({
   defaultName,
   defaultContact,
   companyName,
-  floors = [],
+  units = [],
   triggerLabel = 'New Service Report',
   variant = 'primary',
 }: {
@@ -27,8 +27,8 @@ export default function NewTenantServiceRequestModal({
   defaultContact?: string
   /** The tenant's company; requests are always filed for it. */
   companyName?: string
-  /** The company's current floors; one floor is used automatically, several need a choice. */
-  floors?: Array<{ id: string; label: string }>
+  /** The units the company leases (D39); one unit is used automatically, several need a choice. */
+  units?: Array<{ id: string; label: string }>
   triggerLabel?: string
   variant?: 'primary' | 'link'
 }) {
@@ -50,7 +50,7 @@ export default function NewTenantServiceRequestModal({
       reportedByContact: contact ?? '',
       locationNotes: '',
       faultDescription: '',
-      floorId: floors.length === 1 ? floors[0].id : '',
+      unitId: units.length === 1 ? units[0].id : '',
     }
   }
 
@@ -127,8 +127,8 @@ export default function NewTenantServiceRequestModal({
       setError('Please describe the work requested.')
       return
     }
-    if (floors.length > 1 && !form.floorId) {
-      setError('Select the floor where the work is needed.')
+    if (units.length > 1 && !form.unitId) {
+      setError('Select the unit where the work is needed.')
       return
     }
 
@@ -138,7 +138,7 @@ export default function NewTenantServiceRequestModal({
     const res = await fetch('/api/service-requests', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...form, floorId: form.floorId || undefined, photoUrls, slug }),
+      body: JSON.stringify({ ...form, unitId: form.unitId || undefined, photoUrls, slug }),
     })
 
     const data = await res.json().catch(() => ({}))
@@ -219,14 +219,14 @@ export default function NewTenantServiceRequestModal({
                       className={cn(INPUT, companyName && 'bg-gray-50 text-gray-600')}
                     />
                   </Field>
-                  {floors.length > 0 && (
-                    <Field label="Floor" required={floors.length > 1}>
-                      {floors.length === 1 ? (
-                        <input type="text" value={floors[0].label} readOnly className={cn(INPUT, 'bg-gray-50 text-gray-600')} />
+                  {units.length > 0 && (
+                    <Field label="Unit" required={units.length > 1}>
+                      {units.length === 1 ? (
+                        <input type="text" value={units[0].label} readOnly className={cn(INPUT, 'bg-gray-50 text-gray-600')} />
                       ) : (
-                        <select value={form.floorId} onChange={set('floorId')} className={INPUT} required>
-                          <option value="">Select floor…</option>
-                          {floors.map((floor) => <option key={floor.id} value={floor.id}>{floor.label}</option>)}
+                        <select value={form.unitId} onChange={set('unitId')} className={INPUT} required>
+                          <option value="">Select unit…</option>
+                          {units.map((unit) => <option key={unit.id} value={unit.id}>{unit.label}</option>)}
                         </select>
                       )}
                     </Field>
@@ -249,12 +249,12 @@ export default function NewTenantServiceRequestModal({
                       className={INPUT}
                     />
                   </Field>
-                  <Field label="Unit / Location">
+                  <Field label={units.length > 0 ? "Exact location" : "Unit / Location"}>
                     <input
                       type="text"
                       value={form.locationNotes}
                       onChange={set('locationNotes')}
-                      placeholder={floors.length > 0 ? 'e.g. Unit 1205, pantry' : 'e.g. Tower A, Floor 12, Unit 1205'}
+                      placeholder={units.length > 0 ? 'e.g. pantry, conference room 2' : 'e.g. Tower A, Floor 12, Unit 1205'}
                       className={INPUT}
                     />
                   </Field>

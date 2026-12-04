@@ -20,7 +20,7 @@ const EMPTY_FORM = {
   urgency: 'medium',
   type: 'reactive',
   companyId: '',
-  floorId: '',
+  unitId: '',
 }
 
 const INPUT = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500'
@@ -28,13 +28,16 @@ const INPUT = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:
 export interface OnBehalfCompany {
   id: string
   name: string
-  floors: Array<{ id: string; label: string }>
+  /** Units the company leases (D39), labelled with their location. */
+  units: Array<{ id: string; label: string }>
 }
 
 interface Props {
   slug: string
-  /** Active tenant companies with their current floors; reports for a company show in its Tenant Portal. */
+  /** Active tenant companies with the units they lease; reports for a company show in its Tenant Portal. */
   companies?: OnBehalfCompany[]
+  /** The property's common areas (lobby, parking …), which any report may name. */
+  commonAreas?: Array<{ id: string; label: string }>
   triggerLabel?: string
   variant?: 'primary' | 'link'
 }
@@ -42,6 +45,7 @@ interface Props {
 export default function NewServiceRequestModal({
   slug,
   companies = [],
+  commonAreas = [],
   triggerLabel = 'New Service Report',
   variant = 'primary',
 }: Props) {
@@ -51,7 +55,7 @@ export default function NewServiceRequestModal({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [form, setForm] = useState(EMPTY_FORM)
-  const companyFloors = companies.find((company) => company.id === form.companyId)?.floors ?? []
+  const companyUnits = companies.find((company) => company.id === form.companyId)?.units ?? []
 
   function set(key: keyof typeof form) {
     return (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
@@ -60,8 +64,8 @@ export default function NewServiceRequestModal({
   }
 
   function selectCompany(companyId: string) {
-    const floors = companies.find((company) => company.id === companyId)?.floors ?? []
-    setForm((value) => ({ ...value, companyId, floorId: floors.length === 1 ? floors[0].id : '' }))
+    const units = companies.find((company) => company.id === companyId)?.units ?? []
+    setForm((value) => ({ ...value, companyId, unitId: units.length === 1 ? units[0].id : '' }))
   }
 
   function openModal() {
@@ -93,7 +97,7 @@ export default function NewServiceRequestModal({
         ...form,
         priority: form.urgency,
         companyId: form.companyId || undefined,
-        floorId: form.floorId || undefined,
+        unitId: form.unitId || undefined,
       }),
     })
 
@@ -172,39 +176,52 @@ export default function NewServiceRequestModal({
                 />
               </Field>
 
-              {companies.length > 0 && (
+              {(companies.length > 0 || commonAreas.length > 0) && (
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <Field label="Tenant company" hint="shown in the company's Tenant Portal">
-                    <select value={form.companyId} onChange={(e) => selectCompany(e.target.value)} className={INPUT}>
+                    <select value={form.companyId} onChange={(e) => selectCompany(e.target.value)} className={INPUT} disabled={companies.length === 0}>
                       <option value="">No company (staff only)</option>
                       {companies.map((company) => (
                         <option key={company.id} value={company.id}>{company.name}</option>
                       ))}
                     </select>
                   </Field>
-                  <Field label="Floor">
+                  <Field label="Unit">
                     <select
-                      value={form.floorId}
-                      onChange={set('floorId')}
-                      disabled={!form.companyId || companyFloors.length === 0}
-                      required={companyFloors.length > 1}
+                      value={form.unitId}
+                      onChange={set('unitId')}
+                      disabled={companyUnits.length === 0 && commonAreas.length === 0}
+                      required={companyUnits.length > 1}
                       className={INPUT}
                     >
-                      <option value="">{form.companyId && companyFloors.length === 0 ? 'Company has no floor' : 'Select floor'}</option>
-                      {companyFloors.map((floor) => (
-                        <option key={floor.id} value={floor.id}>{floor.label}</option>
-                      ))}
+                      <option value="">
+                        {companyUnits.length > 1 ? 'Select unit' : form.companyId && companyUnits.length === 0 ? 'Company leases no unit' : 'No unit'}
+                      </option>
+                      {companyUnits.length > 0 && (
+                        <optgroup label="Leased by the company">
+                          {companyUnits.map((unit) => (
+                            <option key={unit.id} value={unit.id}>{unit.label}</option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {commonAreas.length > 0 && (
+                        <optgroup label="Common areas">
+                          {commonAreas.map((unit) => (
+                            <option key={unit.id} value={unit.id}>{unit.label}</option>
+                          ))}
+                        </optgroup>
+                      )}
                     </select>
                   </Field>
                 </div>
               )}
 
-              <Field label="Location / Unit" hint="Site, building, floor, or unit number">
+              <Field label="Exact location" hint="Room, area or anything that helps find it">
                 <input
                   type="text"
                   value={form.locationNotes}
                   onChange={set('locationNotes')}
-                  placeholder="e.g. Tower A, Floor 12, Unit 1205"
+                  placeholder="e.g. pantry, conference room 2"
                   className={INPUT}
                 />
               </Field>

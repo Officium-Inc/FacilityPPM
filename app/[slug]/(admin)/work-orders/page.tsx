@@ -6,7 +6,8 @@ import { requirePage } from '@/lib/authz/guard'
 import { can } from '@/lib/authz/permissions'
 import { applyWorkOrderScope } from '@/lib/authz/records'
 import { loadAssignableMembers } from '@/lib/property-roles'
-import type { WorkOrder, Priority } from '@/types'
+import type { WorkOrder, Priority, UnitType } from '@/types'
+import { unitLocation } from '@/lib/structure-labels'
 import { Ban } from 'lucide-react'
 import NewWorkOrderModal from './NewWorkOrderModal'
 
@@ -42,6 +43,7 @@ export default async function WorkOrdersPage({ params, searchParams }: Props) {
       *,
       engineers!work_orders_engineer_id_fkey(id, full_name),
       floors(label),
+      units(label, unit_type),
       ppm_schedules(id, title, assets(id, name, buildings(id, name, sites(id, name))))
     `)
     .eq('property_id', propertyId)
@@ -73,7 +75,8 @@ export default async function WorkOrdersPage({ params, searchParams }: Props) {
     assets: Array.isArray(s.assets) ? (s.assets[0] as { id: string; name: string } | undefined) ?? null : (s.assets as { id: string; name: string } | null),
   }))
 
-  const all = (workOrders as Array<WorkOrder & { floors?: { label: string } | { label: string }[] | null }>) ?? []
+  type UnitRef = { label: string; unit_type: UnitType }
+  const all = (workOrders as Array<WorkOrder & { floors?: { label: string } | { label: string }[] | null; units?: UnitRef | UnitRef[] | null }>) ?? []
 
   // Apply filters in-memory (avoids complex cross-table DB query for search)
   const ql = q.toLowerCase()
@@ -108,7 +111,7 @@ export default async function WorkOrdersPage({ params, searchParams }: Props) {
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-gray-50 border-b border-gray-100">
-                {['WO #', 'Asset', 'Company / Floor', 'Type', 'Priority', 'Status', 'Engineer', 'Due Date'].map((h) => (
+                {['WO #', 'Asset', 'Company / Unit', 'Type', 'Priority', 'Status', 'Engineer', 'Due Date'].map((h) => (
                   <th key={h} className="text-left px-5 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">
                     {h}
                   </th>
@@ -125,6 +128,7 @@ export default async function WorkOrdersPage({ params, searchParams }: Props) {
               ) : (
                 wos.map((wo) => {
                   const floor = Array.isArray(wo.floors) ? wo.floors[0] : wo.floors
+                  const place = unitLocation(floor?.label, Array.isArray(wo.units) ? wo.units[0] : wo.units)
                   return (
                   <tr key={wo.id} className="hover:bg-gray-50 transition-colors">
                     <td className="px-5 py-3">
@@ -142,8 +146,10 @@ export default async function WorkOrdersPage({ params, searchParams }: Props) {
                       {wo.company_id ? (
                         <>
                           <div>{companyNames.get(wo.company_id) ?? '—'}</div>
-                          {floor && <div className="text-xs text-gray-400">{floor.label}</div>}
+                          {place && <div className="text-xs text-gray-400">{place}</div>}
                         </>
+                      ) : place ? (
+                        <div className="text-xs text-gray-500">{place}</div>
                       ) : (
                         wo.ppm_schedules?.assets?.buildings?.sites?.name ?? '—'
                       )}

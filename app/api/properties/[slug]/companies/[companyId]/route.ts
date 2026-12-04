@@ -3,6 +3,8 @@ import { authorizeForSlug, requireSession } from '@/lib/authz/guard'
 import { logAudit } from '@/lib/audit'
 import { parseCompanyProfileInput } from '@/lib/company-profile'
 import { markSetupCompleteIfReady } from '@/lib/company-profile-server'
+import { endLeases } from '@/lib/structure-admin'
+import { phtDate } from '@/lib/time'
 
 interface Params {
   params: Promise<{ slug: string; companyId: string }>
@@ -10,7 +12,7 @@ interface Params {
 
 /**
  * Edits a tenant company's profile or (de)activates it (companies.manage, D5, D34). Deactivating a company also
- * vacates its floors; its tenant members lose request access until relinked.
+ * ends its unit leases (D39); its tenant members lose request access until relinked.
  */
 export async function PATCH(request: NextRequest, { params }: Params) {
   const { slug, companyId } = await params
@@ -57,13 +59,17 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   }
   if (!company) return NextResponse.json({ error: 'Company not found.' }, { status: 404 })
 
+  // A deactivated company gives up its units: its leases end today (D39)
   if (isActive === false) {
-    await service
-      .from('floor_occupancies')
-      .update({ ends_on: new Date().toISOString().slice(0, 10) })
+    const { data: leases } = await service
+      .from('unit_occupancies')
+      .select('id, starts_on')
       .eq('company_id', companyId)
       .eq('property_id', propertyId)
       .is('ends_on', null)
+    if (leases?.length) {
+      await endLeases(service, leases as Array<{ id: string; starts_on: string }>, access.actor.kind === 'member' ? access.actor.engineerId : null, phtDate())
+    }
   }
 
   const audit = { propertyId, userId: session.user.id, actor: access.actor, entityType: 'tenant_company', entityId: companyId }

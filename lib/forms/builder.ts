@@ -26,7 +26,7 @@ export const PREFILL_LABELS: Record<PrefillBinding, string> = {
   'company.main_phone': 'Company phone',
   'company.fax': 'Company fax',
   'company.address': 'Company address',
-  'company.floors': 'Company floors',
+  'company.floors': 'Company floors and units',
   'member.name': 'Name of the person filling in',
   'member.email': 'Email of the person filling in',
   'member.phone': 'Phone of the person filling in',

@@ -29,6 +29,7 @@ const MATRIX: Record<Action, { provider: boolean } & Record<SystemRoleKey, Cell>
   'property.integrations.manage': { provider: false, admin: 'P', property_manager: 'P', head_engineer: '-', service_group: '-', tenant: '-' },
   'floors.view': { provider: true, admin: 'P', property_manager: 'P', head_engineer: 'P', service_group: '-', tenant: '-' },
   'floors.manage': { provider: false, admin: 'P', property_manager: '-', head_engineer: '-', service_group: '-', tenant: '-' },
+  'leases.manage': { provider: false, admin: 'P', property_manager: '-', head_engineer: '-', service_group: '-', tenant: '-' },
   'companies.manage': { provider: false, admin: 'P', property_manager: 'P', head_engineer: '-', service_group: '-', tenant: '-' },
   'members.view': { provider: true, admin: 'P', property_manager: 'P', head_engineer: 'P', service_group: '-', tenant: '-' },
   'members.manage': { provider: false, admin: 'P', property_manager: 'P', head_engineer: '-', service_group: '-', tenant: '-' },

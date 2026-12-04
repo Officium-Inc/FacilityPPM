@@ -41,9 +41,10 @@ import { cn } from '@/lib/utils'
 
 export interface CompanyOccupancy {
   id: string
+  /** The leased unit with its floor ("12F · 12A"). */
   floor: string
   from: string
-  /** Null while the company still occupies the floor. */
+  /** Null while the lease is current. */
   to: string | null
 }
 
@@ -340,7 +341,7 @@ export default function CompanyDetailClient({
                   if (!company.is_active) return void toggle()
                   confirmAction({
                     title: 'Deactivate company',
-                    message: `Deactivate ${company.name}? Its floors become vacant and its users lose access to requests until it is reactivated.`,
+                    message: `Deactivate ${company.name}? Its leases end (its units become vacant) and its users lose access to requests until it is reactivated.`,
                     confirmLabel: 'Deactivate',
                     danger: true,
                     run: toggle,
@@ -485,9 +486,9 @@ export default function CompanyDetailClient({
           <Card title="Location" icon={Layers}>
             <p className="text-xs font-medium text-gray-500">Property</p>
             <p className="text-sm text-gray-900">{propertyName}</p>
-            <p className="mt-4 text-xs font-medium text-gray-500">Current floors</p>
+            <p className="mt-4 text-xs font-medium text-gray-500">Leased units</p>
             {currentFloors.length === 0 ? (
-              <p className="text-sm text-gray-500">No floor assigned. Assign one in Floors &amp; Tenants.</p>
+              <p className="text-sm text-gray-500">No unit leased. Lease one in Floors &amp; Units.</p>
             ) : (
               <ul className="mt-1 space-y-1">
                 {currentFloors.map((occupancy) => (
@@ -500,7 +501,7 @@ export default function CompanyDetailClient({
             )}
             {pastFloors.length > 0 && (
               <>
-                <p className="mt-4 text-xs font-medium text-gray-500">Earlier floors</p>
+                <p className="mt-4 text-xs font-medium text-gray-500">Earlier leases</p>
                 <ul className="mt-1 space-y-1">
                   {pastFloors.map((occupancy) => (
                     <li key={occupancy.id} className="flex items-center justify-between gap-2 text-sm text-gray-600">

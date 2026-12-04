@@ -201,6 +201,20 @@ export function describeAuditEntry(entry: AuditLike): string {
       return 'Announcement settings updated'
     case 'company.setup_completed':
       return `${companyName(m)} completed its company profile (first-time setup)`
+    case 'company.lease_started':
+    case 'company.lease_ended': {
+      const units = Array.isArray(m.units) ? m.units.filter((unit): unit is string => typeof unit === 'string') : []
+      const where = units.length > 3 ? `${units.slice(0, 3).join(', ')} and ${units.length - 3} more` : units.join(', ') || 'a unit'
+      return entry.action === 'company.lease_started' ? `${companyName(m)} leased ${where}` : `Lease of ${where} by ${companyName(m)} ended`
+    }
+    case 'structure.floors_generated':
+      return `${typeof m.count === 'number' ? m.count : 'New'} floors added (${text(m.first) ?? '?'} to ${text(m.last) ?? '?'})`
+    case 'structure.units_added': {
+      const count = typeof m.count === 'number' ? m.count : 1
+      return `${count} unit${count === 1 ? '' : 's'} added${text(m.floor) ? ` on ${m.floor}` : ''}`
+    }
+    case 'structure.unit_removed':
+      return `Unit ${text(m.unit) ?? ''} ${m.retired ? 'retired' : 'removed'}`.replace(/\s+/g, ' ')
     case 'form.approved':
     case 'form.returned':
     case 'form.rejected': {

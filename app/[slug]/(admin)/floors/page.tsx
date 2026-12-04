@@ -1,7 +1,9 @@
 import { requirePage } from '@/lib/authz/guard'
 import { can } from '@/lib/authz/permissions'
-import { loadFloorsAndCompanies } from '@/lib/floors'
-import FloorsTenantsClient, { type TenantMember } from './FloorsTenantsClient'
+import { DEFAULT_UNIT_TYPE, isPropertyType, occupantWording } from '@/lib/property-types'
+import { loadStructure } from '@/lib/structure'
+import { phtDate } from '@/lib/time'
+import StructureClient, { type TenantMember } from './StructureClient'
 
 interface Props {
   params: Promise<{ slug: string }>
@@ -12,12 +14,13 @@ function rolePortal(value: unknown) {
   return row?.portal ?? null
 }
 
-export default async function FloorsTenantsPage({ params }: Props) {
+/** Floors & Units (D39): the property's floors, their units and who leases them, and the tenant users to link. */
+export default async function FloorsUnitsPage({ params }: Props) {
   const { slug } = await params
   const { service, property, actor } = await requirePage(slug, 'floors.view')
 
-  const [{ floors, companies }, { data: members }] = await Promise.all([
-    loadFloorsAndCompanies(service, property.id),
+  const [structure, { data: members }] = await Promise.all([
+    loadStructure(service, property.id),
     service
       .from('engineers')
       .select('id, full_name, email, is_active, company_id, property_role:property_roles(portal)')
@@ -36,13 +39,19 @@ export default async function FloorsTenantsPage({ params }: Props) {
       company_id: (member.company_id as string | null) ?? null,
     }))
 
+  const type = isPropertyType(property.property_type) ? property.property_type : 'commercial'
   return (
-    <FloorsTenantsClient
+    <StructureClient
       slug={slug}
-      floors={floors}
-      companies={companies}
+      floors={structure.floors}
+      otherUnits={structure.otherUnits}
+      companies={structure.companies}
       tenantMembers={tenantMembers}
+      wording={occupantWording(type)}
+      defaultUnitType={DEFAULT_UNIT_TYPE[type]}
+      today={phtDate()}
       canManageFloors={can(actor, 'floors.manage')}
+      canLease={can(actor, 'leases.manage')}
       canManageCompanies={can(actor, 'companies.manage')}
       canInviteMembers={can(actor, 'members.manage')}
     />

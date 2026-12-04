@@ -306,7 +306,7 @@ export async function decideSignOff(
     metadata: { via },
   })
 
-  // Corrective work order for the rejected work, kept on the same company and floor
+  // Corrective work order for the rejected work, kept on the same company, floor and unit
   const { data: original } = await service
     .from('work_orders')
     .select('schedule_id, engineer_id, priority')
@@ -318,6 +318,7 @@ export async function decideSignOff(
       property_id: wo.property_id,
       company_id: wo.company_id ?? null,
       floor_id: wo.floor_id ?? null,
+      unit_id: wo.unit_id ?? null,
       schedule_id: original.schedule_id,
       engineer_id: original.engineer_id,
       wo_number: `WO-CORR-${wo.wo_number}`,

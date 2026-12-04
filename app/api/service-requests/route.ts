@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { logWorkOrderEvent } from '@/lib/work-order-events'
 import { authorizeTenantSubmit, sanitizeServiceReportPhotoUrls } from '@/lib/tenant-submit'
 import { requireSession } from '@/lib/authz/guard'
-import { resolveRequestFloor } from '@/lib/floors'
+import { resolveRequestUnit } from '@/lib/structure'
 
 export async function POST(request: NextRequest) {
   const session = await requireSession()
@@ -12,6 +12,7 @@ export async function POST(request: NextRequest) {
   const body = await request.json()
   const {
     slug,
+    unitId,
     floorId,
     faultDescription,
     locationNotes,
@@ -21,6 +22,7 @@ export async function POST(request: NextRequest) {
     photoUrls = [],
   } = body as {
     slug?: string
+    unitId?: string
     floorId?: string
     faultDescription?: string
     locationNotes?: string
@@ -38,9 +40,9 @@ export async function POST(request: NextRequest) {
   if (!submitter.ok) return submitter.response
 
   const { propertyId, actor, companyId } = submitter
-  // The company and floor come from the tenant's membership, never from the request body alone
-  const floor = await resolveRequestFloor(service, propertyId, companyId, floorId)
-  if (!floor.ok) return NextResponse.json({ error: floor.error }, { status: 400 })
+  // The company comes from the tenant's membership and the unit from its leases, never from the body alone (D39)
+  const unit = await resolveRequestUnit(service, propertyId, companyId, { unitId, floorId })
+  if (!unit.ok) return NextResponse.json({ error: unit.error }, { status: 400 })
 
   const engineer = { id: actor.engineerId, full_name: actor.name, email: actor.email }
   const reportedByLabel = reportedByName?.trim() || engineer.full_name || user.email || 'Tenant'
@@ -54,7 +56,8 @@ export async function POST(request: NextRequest) {
     .insert({
       property_id: propertyId,
       company_id: companyId,
-      floor_id: floor.floorId,
+      floor_id: unit.floorId,
+      unit_id: unit.unitId,
       requested_by_id: engineer.id,
       tenant_name: engineer.full_name || user.email || 'Tenant',
       tenant_email: engineer.email || user.email || null,

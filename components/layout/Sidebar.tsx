@@ -41,7 +41,7 @@ function buildNav(slug: string, actor: ActorLike): NavItem[] {
     nav.push({ href: `${base}/waived-orders`, label: 'Waived Orders', icon: Ban })
   }
   if (can(actor, 'floors.view')) {
-    nav.push({ href: `${base}/floors`, label: 'Floors & Tenants', icon: Building2 })
+    nav.push({ href: `${base}/floors`, label: 'Floors & Units', icon: Building2 })
     nav.push({ href: `${base}/companies`, label: 'Tenant Companies', icon: Briefcase })
   }
   if (can(actor, 'announcements.view')) {

@@ -20,6 +20,8 @@ export interface CompanyListRow {
   contactPhone: string | null
   isActive: boolean
   floors: Array<{ id: string; label: string }>
+  /** Where the company leases now ("12F · 12A"), D39. */
+  units: string[]
   users: number
   /** Open service requests / work orders; null when the viewer cannot see work requests. */
   openRequests: number | null
@@ -191,7 +193,7 @@ export default function CompaniesClient({ slug, rows, floors, canManage, initial
               <thead>
                 <tr className="border-b border-gray-100 bg-gray-50 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
                   <th className="px-5 py-3">Company</th>
-                  <th className="px-5 py-3">Floors</th>
+                  <th className="px-5 py-3">Units</th>
                   <th className="px-5 py-3">Primary contact</th>
                   <th className="px-5 py-3">Users</th>
                   {rows.some((row) => row.openRequests !== null) && <th className="px-5 py-3">Open requests</th>}
@@ -213,7 +215,7 @@ export default function CompaniesClient({ slug, rows, floors, canManage, initial
                           {!row.isActive && <span className="ml-2 rounded-full bg-gray-100 px-2 py-0.5 font-medium text-gray-500">Inactive</span>}
                         </div>
                       </td>
-                      <td className="px-5 py-3 text-gray-600">{row.floors.map((floor) => floor.label).join(', ') || '—'}</td>
+                      <td className="max-w-[16rem] px-5 py-3 text-gray-600">{row.units.join(', ') || '—'}</td>
                       <td className="px-5 py-3 text-xs leading-5 text-gray-600">
                         <div className="text-sm text-gray-700">{row.contactName ?? '—'}</div>
                         {row.contactEmail && <div>{row.contactEmail}</div>}

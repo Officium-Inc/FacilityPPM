@@ -125,6 +125,35 @@ export interface TenantCompany {
   updated_at?: string
 }
 
+/** Kinds of space (D39): leasable suites and residences, the whole-floor unit, and common areas (never leased). */
+export type UnitType = 'suite' | 'whole_floor' | 'residence' | 'common_area'
+
+/** A space of a property (032): on a floor, or without one (a house, the parking). */
+export interface Unit {
+  id: string
+  property_id: string
+  floor_id: string | null
+  label: string
+  unit_type: UnitType
+  area_sqm: number | string | null
+  is_active: boolean
+  sort_order: number
+  created_at: string
+  updated_at: string
+}
+
+/** A lease: a unit leased to a tenant company; at most one open lease (ends_on null) per unit. */
+export interface UnitOccupancy {
+  id: string
+  property_id: string
+  unit_id: string
+  company_id: string
+  starts_on: string
+  ends_on: string | null
+  created_at: string
+}
+
+/** Legacy (021): floor tenants before units; no longer used by the app (032). */
 export interface FloorOccupancy {
   id: string
   property_id: string
@@ -189,6 +218,8 @@ export interface WorkOrder {
   /** The tenant company the request belongs to (set server-side); null for staff-only work orders. */
   company_id?: string | null
   floor_id?: string | null
+  /** The unit the request is for (032); its floor is floor_id. */
+  unit_id?: string | null
   wo_number: string
   type: WorkOrderType
   status: WorkOrderStatus

@@ -55,7 +55,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   return NextResponse.json({ floor })
 }
 
-/** Removes a floor. A floor with a current tenant must be vacated first (Administrators only, D4). */
+/** Removes a floor and its units. Its leases must end first; floors named by work orders stay (floors.manage, D39). */
 export async function DELETE(_request: NextRequest, { params }: Params) {
   const { slug, floorId } = await params
   const session = await requireSession()
@@ -73,14 +73,18 @@ export async function DELETE(_request: NextRequest, { params }: Params) {
     .maybeSingle()
   if (!floor) return NextResponse.json({ error: 'Floor not found.' }, { status: 404 })
 
-  const { data: current } = await service
-    .from('floor_occupancies')
-    .select('id')
-    .eq('floor_id', floorId)
-    .is('ends_on', null)
-    .maybeSingle()
-  if (current) {
-    return NextResponse.json({ error: 'Remove the tenant from this floor before deleting it.' }, { status: 409 })
+  // A floor with a current lease on any of its units must be vacated first (D39)
+  const { data: units } = await service.from('units').select('id').eq('floor_id', floorId).eq('property_id', access.propertyId)
+  const unitIds = (units ?? []).map((unit) => unit.id as string)
+  if (unitIds.length) {
+    const { count: leased } = await service.from('unit_occupancies').select('id', { count: 'exact', head: true }).in('unit_id', unitIds).is('ends_on', null)
+    if ((leased ?? 0) > 0) {
+      return NextResponse.json({ error: 'End the leases on this floor before deleting it.' }, { status: 409 })
+    }
+    const { count: orders } = await service.from('work_orders').select('id', { count: 'exact', head: true }).in('unit_id', unitIds)
+    if ((orders ?? 0) > 0) {
+      return NextResponse.json({ error: 'Work orders name units of this floor, so it cannot be deleted.' }, { status: 409 })
+    }
   }
 
   const { error } = await service.from('floors').delete().eq('id', floorId).eq('property_id', access.propertyId)

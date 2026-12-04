@@ -20,6 +20,7 @@ import type { WoComment, MentionableEngineer } from '@/components/work-orders/Wo
 import { formatPHT } from '@/lib/utils'
 import { withFileRouteUrls } from '@/lib/storage-urls'
 import { priorityLabel } from '@/lib/priority'
+import { unitLocation } from '@/lib/structure-labels'
 import { latestCosting, normalizeLineItems } from '@/lib/costing'
 import { buildWorkflowSteps, type WorkflowInput } from '@/lib/work-order-workflow'
 import type {
@@ -29,6 +30,7 @@ import type {
   WorkOrderCosting,
   WorkOrderReport,
   WorkOrderType,
+  UnitType,
 } from '@/types'
 
 interface Props {
@@ -69,6 +71,7 @@ export default async function WorkOrderDetailPage({ params }: Props) {
       engineers!work_orders_engineer_id_fkey(id, full_name, email, phone),
       tenant_companies(name),
       floors(label),
+      units(label, unit_type),
       ppm_schedules(
         id, title, frequency,
         assets(
@@ -169,7 +172,12 @@ export default async function WorkOrderDetailPage({ params }: Props) {
   const costing = latestCosting(costingRows)
   const evidence = rowsOf(joined.work_order_completion_evidence as Partial<WorkOrderCompletionEvidence> | Partial<WorkOrderCompletionEvidence>[] | null)[0] ?? null
   const companyName = rowsOf(joined.tenant_companies as { name: string } | { name: string }[] | null)[0]?.name ?? null
-  const floorLabel = rowsOf(joined.floors as { label: string } | { label: string }[] | null)[0]?.label ?? null
+  // The floor and unit of the request (D39): "12F · 12A", "12F (whole floor)", "Parking"
+  const floorLabel =
+    unitLocation(
+      rowsOf(joined.floors as { label: string } | { label: string }[] | null)[0]?.label,
+      rowsOf(joined.units as { label: string; unit_type: UnitType } | { label: string; unit_type: UnitType }[] | null)[0]
+    ) ?? null
   const engineers = (engineersList ?? []) as unknown as Engineer[]
   const comments = (rawComments ?? []) as WoComment[]
   const mentionables: MentionableEngineer[] = (engineersList ?? []).map((e) => ({

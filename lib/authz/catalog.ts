@@ -35,7 +35,7 @@ export interface PermissionDefinition {
 
 export const MODULES = [
   { key: 'work_requests', label: 'Work requests' },
-  { key: 'structure', label: 'Floors & tenants' },
+  { key: 'structure', label: 'Floors, units & tenants' },
   { key: 'maintenance', label: 'Maintenance (assets, schedules, reports)' },
   { key: 'people', label: 'Members & roles' },
   { key: 'property', label: 'Property settings' },
@@ -102,7 +102,11 @@ const CATALOG = {
     portals: ['staff'], scopes: ['property'], provider: true,
   },
   'floors.manage': {
-    module: 'structure', label: 'Manage floors', description: 'Add, edit and remove floors and assign them to companies',
+    module: 'structure', label: 'Manage floors', description: 'Add, edit and remove floors and their units',
+    portals: ['staff'], scopes: ['property'], provider: false, implies: ['floors.view'],
+  },
+  'leases.manage': {
+    module: 'structure', label: 'Lease units', description: 'Lease units or whole floors to tenant companies and end leases',
     portals: ['staff'], scopes: ['property'], provider: false, implies: ['floors.view'],
   },
   'companies.manage': {

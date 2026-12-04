@@ -79,10 +79,10 @@ export default async function TenantHomePage({ params }: Props) {
                   <Building2 className="h-5 w-5" aria-hidden="true" />
                 </div>
                 <p className="mt-3 text-sm font-semibold text-gray-900">{companyContext.company.name}</p>
-                {companyContext.floors.length > 0 && (
+                {companyContext.units.length > 0 && (
                   <p className="mt-1 flex items-center gap-1.5 text-xs text-gray-500">
                     <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-                    {companyContext.floors.map((floor) => floor.label).join(', ')}
+                    {companyContext.units.map((unit) => unit.location).join(', ')}
                   </p>
                 )}
                 <nav className="mt-4 space-y-1 border-t border-gray-100 pt-3 text-sm" aria-label="Shortcuts">

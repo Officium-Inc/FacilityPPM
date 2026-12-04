@@ -1,7 +1,7 @@
 import { requirePage } from '@/lib/authz/guard'
 import { can } from '@/lib/authz/permissions'
 import { applySubmissionScope } from '@/lib/authz/records'
-import { loadFloorsAndCompanies } from '@/lib/floors'
+import { loadStructure } from '@/lib/structure'
 import { ensureBuiltinTemplates, loadReviewers } from '@/lib/forms/server'
 import { isFormStatus, isOverdue, isUnseen, type FormOrigin, type FormStatus } from '@/lib/forms/status'
 import FormSubmissionsClient, { type SubmissionFilters, type SubmissionListRow } from './FormSubmissionsClient'
@@ -74,7 +74,7 @@ export default async function FormSubmissionsPage({ params, searchParams }: Prop
 
   // Floor → the companies on it now; work order search by number
   const [{ floors, companies }, { data: templateRows }, reviewers, matchedOrders] = await Promise.all([
-    loadFloorsAndCompanies(service, property.id),
+    loadStructure(service, property.id),
     service.from('form_templates').select('id, name, archived_at').eq('property_id', property.id).order('sort_order').order('name'),
     loadReviewers(service, property.id),
     filters.q

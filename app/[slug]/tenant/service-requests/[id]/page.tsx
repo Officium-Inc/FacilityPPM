@@ -21,6 +21,7 @@ import {
 import { can } from '@/lib/authz/permissions'
 import { getPriorityOption } from '@/lib/priority'
 import { formatPHT } from '@/lib/utils'
+import { unitLocation } from '@/lib/structure-labels'
 import { fileRouteUrl, withFileRouteUrls } from '@/lib/storage-urls'
 
 interface Props {
@@ -76,6 +77,7 @@ export default async function TenantServiceRequestDetailPage({ params, searchPar
       completed_date,
       engineers!work_orders_engineer_id_fkey(full_name),
       floors(label),
+      units(label, unit_type),
       work_order_reports!work_order_reports_work_order_id_fkey(
         id,
         fault_description,
@@ -121,7 +123,7 @@ export default async function TenantServiceRequestDetailPage({ params, searchPar
   const isApproval = isAwaitingTenant(request)
   const approvalHref = getTenantApprovalHref(slug, request)
   const canWithdraw = request.status === 'new_report' && can(context.actor, 'workRequest.cancel', request)
-  const floorLabel = rowsOf(request.floors)[0]?.label ?? null
+  const floorLabel = unitLocation(rowsOf(request.floors)[0]?.label, rowsOf(request.units)[0]) ?? null
   const location = [floorLabel, report?.location_notes?.trim()].filter(Boolean).join(' · ')
   const photos = (report?.photo_urls ?? []).filter((url) => typeof url === 'string' && url.length > 0).map((url) => fileRouteUrl(url))
   const doneMessage = done ? DONE_MESSAGES[done === 'costing' ? `costing:${action}` : done] : undefined

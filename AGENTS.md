@@ -61,11 +61,11 @@ holds the license; only Platform Admin creates organizations and properties (D29
 | Platform Admin ("Provider Dashboard" in code) | `/provider/*` | Provider (`app_metadata.role = 'provider'`) | All organizations and properties: licenses, termination, activity |
 | Org portal | `/org/[orgSlug]/*` | Org Admin (`organization_members`, `owner` / `admin`) | One organization: its properties, Org Admins, profile (D30) |
 | Admin Portal | `/[slug]/*` (route group `(admin)`) | Administrator, Property Manager, Head Engineer, Service Group | One property |
-| Tenant Portal | `/[slug]/tenant/*` | Tenant (member of a tenant company) | Their company's floors and requests |
+| Tenant Portal | `/[slug]/tenant/*` | Tenant (member of a tenant company) | Their company's units and requests |
 
 Who may do what is defined in
 [`.github/skills/facilityppm-tenant-isolation/references/portal-role-matrix.md`](.github/skills/facilityppm-tenant-isolation/references/portal-role-matrix.md)
-(the matrix + decision log D1–D38) and implemented in `lib/authz/` (custom property roles: catalog, templates,
+(the matrix + decision log D1–D39) and implemented in `lib/authz/` (custom property roles: catalog, templates,
 `can()`, escalation) and `lib/org/roles.ts` (Org Admins). **Deny by default.** The UI says "Platform Admin"; routes and
 `app_metadata.role` keep `provider`.
 
@@ -93,7 +93,8 @@ app/
     (admin)/                      Admin Portal (route group)
       layout.tsx                  requirePage(slug, 'portal.admin') + active-property sync
       page.tsx                    Dashboard overview
-      work-orders/  fault-reports/  waived-orders/  floors/  engineers/
+      work-orders/  fault-reports/  waived-orders/  engineers/
+      floors/                     Floors & Units: floors → units → leases, floor and unit generators, tenant users (D39)
       companies/                  Tenant Companies: list (search, filters) and company profile pages (D34)
       announcements/              Announcements: list, editor ([id]/edit), post with delivery/readership/comments (D35)
       forms/                      Form Submissions: summary cards, filters, one form (PDF preview, decision, reviewer,
@@ -115,8 +116,8 @@ app/
     files/[bucket]/[...path]/     Authenticated file access (redirects to a 60 s signed URL)
     work-orders/[id]/*            Work order workflow actions (each guarded by lib/authz); form-requests (D38)
     service-requests/             Tenant submission + photo upload
-    properties/[slug]/            Everything scoped to one property (authorizeForSlug, D31): floors, companies
-                                  (+ contacts, members), occupancy, members (+ invite), assets, details (property profile),
+    properties/[slug]/            Everything scoped to one property (authorizeForSlug, D31): floors (+ generate,
+                                  lease), units (+ lease), companies (+ contacts, members), members (+ invite), assets, details (property profile),
                                   tenant/company-setup (the tenant's first-time setup, D34), announcements (CRUD,
                                   publish, pin, archive, attachments, feed, reads, reaction, comments, moderate),
                                   announcement-settings, forms (submissions: create, save, submit, files, pdf, seen,
@@ -167,7 +168,10 @@ lib/
   access.ts                       Accessible properties/organizations from DB rows; resolveHome()
   auth-users.ts                   findAuthUserByEmail(), syncUserAccess() (rebuilds app_metadata access lists)
   reserved-slugs.ts               RESERVED_SLUGS, slugError(), slugify() (middleware + property/org creation)
-  property-types.ts               commercial / corporate / residential
+  property-types.ts               commercial / corporate / residential, occupant wording, default unit kind
+  structure-labels.ts             Unit kinds, floor/unit label generators, unitLocation(), pickRequestUnit() (client-safe)
+  structure.ts                    loadStructure(), loadCompanyUnits(), loadCommonAreas(), resolveRequestUnit() (server)
+  structure-admin.ts              Whole-floor unit retire/restore, lease helpers for the structure routes (server)
   supabase/
     client.ts                     Browser client factory (auth only)
     server.ts                     Server client factories (see below)
@@ -555,7 +559,11 @@ tenant_companies  id, property_id, name, contact_name/_email/_phone (primary con
                   other_info, setup_completed_at/by, updated_at (profile, 029)
 tenant_company_contacts  id, property_id, company_id, kind ('representative'|'emergency'), full_name, job_title,
                   email, phone, relationship, sort_order (029)
-floor_occupancies id, property_id, floor_id, company_id, starts_on, ends_on (one open row per floor)
+units             id, property_id, floor_id (null: no floor), label (unique among a floor's active units), unit_type
+                  ('suite'|'whole_floor'|'residence'|'common_area'), area_sqm, is_active, sort_order (032)
+unit_occupancies  id, property_id, unit_id, company_id, starts_on, ends_on (leases; one open lease per unit), created_by,
+                  ended_by
+floor_occupancies legacy (021): floor tenants before units, copied to leases by 032, no longer used (dropped in 035)
 permission_keys   key, module, label, portals[], scopes[]   (catalog mirror of lib/authz/catalog.ts)
 property_roles    id, property_id, name, description, portal ('staff'|'tenant'), work_type ('none'|'engineer'|
                   'service_group'), system_key (5 defaults), is_locked (Administrator), updated_at
@@ -564,7 +572,7 @@ engineers         id, property_id, user_id (nullable), email, full_name, propert
                   company_id (tenants only), org_member_id + org_restore (org-managed Administrator rows, D30)
 roles             id, name (legacy global role names; engineers.role_id follows property_role_id via trigger)
 invitations       id, property_id, email, property_role_id, role_name (legacy), company_id, token_hash, expires_at, used_at
-work_orders       id, property_id, company_id, floor_id, engineer_id, requested_by_id, wo_number (unique),
+work_orders       id, property_id, company_id, floor_id, unit_id, engineer_id, requested_by_id, wo_number (unique),
                   type, status, priority, tenant_email, tenant_name,
                   sign_off_token_hash, sign_off_expires_at, signed_at, costing_token_hash,
                   costing_token_expires_at, pdf_url, audit_report_url
@@ -594,9 +602,13 @@ audit_log         id, property_id, organization_id, action, entity_type, entity_
 **Engineers email uniqueness**: NOT globally unique. Same email can appear across properties. Unique only per
 `(user_id, property_id)` where `user_id IS NOT NULL` (partial index).
 
-`work_orders.company_id` / `floor_id` are set server-side from the submitter's company and its occupied
-floors — never from the request body. Composite foreign keys `(id, property_id)` prevent pointing at another
-property's floor or company.
+`work_orders.company_id` / `unit_id` / `floor_id` are set server-side from the submitter's company and the units it
+leases (staff may also name a common area): `resolveRequestUnit()`, never the request body alone. Composite foreign
+keys `(id, property_id)` prevent pointing at another property's floor, unit or company.
+
+**Units (D39)**: every floor has one whole-floor unit (trigger `floors_whole_floor_unit`, 032); while it is active the
+floor is leased as a whole. Adding the first suite or residence retires it (refused while it is leased); removing the
+last one restores it. Common areas are never leased. Units with history are retired, not deleted.
 
 ### Migrations
 
@@ -615,16 +627,16 @@ Rewrite migrations and their deploy constraints:
 | `023_private_storage.sql` | Private buckets, size/MIME limits | With the app version that has `/api/files` |
 | `024_hashed_tokens.sql` | Token hashes, raw tokens hashed in place, CHECK constraints | App **immediately after** (older code writes raw tokens) |
 | `025_organizations.sql` | Organizations, Org Admins and their invitations, `properties.organization_id` / `property_type`, org-managed Administrator rows; backfill (one organization per property); TEMPORARY trigger that gives old-app property inserts an organization; `my_memberships()` also checks the organization license and accepts `org_ids` | **Before** the Phase A app (it selects the new columns). Then run `rls_check.sql` (must be empty). Never re-run 022 after 029 |
-
 | `026_property_roles.sql` | Permission catalog, per-property roles with portal and work type, grants, the 5 default roles seeded per property (and by a permanent trigger for new properties), members and invitations mapped to property roles, sync triggers between `role_id`/`role_name` and `property_role_id` | **Before** the custom-roles app |
 | `027_permission_rls.sql` | RLS on permission keys instead of role names (`my_grants()`, `scope_*()`), read policies for the role tables | Right after 026, then `rls_check.sql` (must be empty) |
 | `028_report_settings.sql` | Report Settings columns on `properties` (logo, title, subtitle, hidden sections) with CHECK constraints; no new table or policy | **Before** the Report Settings app (older apps ignore the columns; the new app shows defaults and cannot save without them) |
 | `029_company_profile.sql` | Tenant company profile columns, `tenant_company_contacts` (read policy like `tenant_companies`), `complete_company_setup()` (service role only) | **Before** the Tenant Companies app, then `rls_check.sql` (must be empty). After deploying, every company whose profile is incomplete asks its tenants for the first-time setup (D34): tell property administrators, who can also fill in profiles themselves |
-| `031_tenant_forms.sql` | Form permission keys (module `forms`) with TEMPLATES/BACKFILL blocks, form templates and versions, submissions with revisions, events and files, control number counters, visibility helpers and policies (staff never see tenant drafts), service-role RPCs (control numbers) | **Before** the Tenant Forms app, then `rls_check.sql` (must be empty). Built-in forms appear **off** in each property (Form templates): administrators turn them on and can set the next control number to continue the paper series. The cron job also sends form deadline reminders |
 | `030_announcements.sql` | Announcement permission keys (module `communications`) with TEMPLATES/BACKFILL blocks, announcement tables and settings, `notifications.dedupe_key`, office MIME types on `receipts`, visibility helpers and policies, service-role RPCs (claim, feed) | **Before** the Announcements app, then `rls_check.sql` (must be empty). After deploying: set `CRON_SECRET` and run `supabase/ops/schedule_dispatch.sql` (scheduled posts still appear on time without it; their notifications and the remaining email batches wait for it) |
+| `031_tenant_forms.sql` | Form permission keys (module `forms`) with TEMPLATES/BACKFILL blocks, form templates and versions, submissions with revisions, events and files, control number counters, visibility helpers and policies (staff never see tenant drafts), service-role RPCs (control numbers) | **Before** the Tenant Forms app, then `rls_check.sql` (must be empty). Built-in forms appear **off** in each property (Form templates): administrators turn them on and can set the next control number to continue the paper series. The cron job also sends form deadline reminders |
+| `032_units.sql` | Units and leases (`units`, `unit_occupancies`), `work_orders.unit_id`, the `leases.manage` key (no default-role change; roles holding `floors.manage` get it too), a permanent trigger giving every floor its whole-floor unit, backfill (floor tenants → leases, work orders → whole-floor unit), RLS for units/leases and floors on leases, announcement floor audiences on leases | **Before** the units app, then `rls_check.sql` (must be empty), and **again right after the app deploy** (copies floor tenants the previous app set meanwhile; safe to re-run). Its notice reports floor tenants it could not copy |
 
-The Tenant360 features end with 031 (tenant forms). The organization rebuild then
-continues with 032 (units), 033 (assets on property), 034 (cleanup: drops the temporary triggers and the 022
+The Tenant360 features end with 031 (tenant forms). The organization rebuild continues with 032 (units, done),
+033 (assets on property), 034 (cleanup: drops the temporary triggers and the 022
 helpers) and 035 (destructive legacy drop: global `roles`, `engineers.role_id`, sites, buildings); see the rebuild
 plan. Each phase ships its own app version. Comments in the applied migrations 025–027 that name "030" (cleanup)
 and "031" (legacy drop) mean 034 and 035.
@@ -644,7 +656,9 @@ and "031" (legacy drop) mean 034 and 035.
 | Broken images / 404 on file links | Buckets are private; stored URLs are identifiers | Pass data through `withFileRouteUrls()` (signed-in) or `withSignedFileUrls()` (token pages) |
 | `.contains()` on a `jsonb` column never matches | supabase-js sends a JS array as a Postgres array literal (`cs.{…}`), invalid JSON | Pass a JSON string: `.contains('photo_urls', JSON.stringify([url]))` |
 | Insert/update fails with `work_orders_no_raw_*` / `invitations_no_raw_token` | Code wrote a raw token column | Write `*_token_hash` with `hashToken()` |
-| Tenant sees "not linked to a company" | Tenant users are not auto-linked (D19) | An Admin/PM links them on the company's page (Tenant Companies) or Floors & Tenants |
+| Tenant sees "not linked to a company" | Tenant users are not auto-linked (D19) | An Admin/PM links them on the company's page (Tenant Companies) or Floors & Units |
+| "The whole floor is leased to …" when adding units | A leased floor cannot be divided silently (D39) | End the whole-floor lease, add the units, then lease the units |
+| A tenant's request has no unit | The company leases no unit (allowed), or the request predates 032 on a floor without a whole-floor unit | Lease the company its units on Floors & Units; re-run 032 to link older work orders |
 | Tenant Portal shows only "Complete your company profile" and tenant actions answer 403 `company_setup_required` | The company profile is incomplete (D34) | Expected: a member of the company completes the setup once, or staff fill in every required field on the company page |
 | Old cost estimate shown after a revision | `work_order_costings` has no unique `work_order_id`; each revision inserts a row and embeds come back unordered | Pick the estimate with `latestCosting()`, never `[0]` |
 | Work order status changed twice by concurrent clicks | Unconditional `.update().eq('id', id)` | Guard workflow updates with `.eq('status', expected).select('id')` and return 409 when no row changed |

@@ -5,7 +5,8 @@ import { requirePage, type Service } from '@/lib/authz/guard'
 import type { MemberActor } from '@/lib/authz/actor'
 import { can } from '@/lib/authz/permissions'
 import { latestCosting } from '@/lib/costing'
-import { loadCompanyFloors } from '@/lib/floors'
+import { loadCompanyUnits, type CompanyUnit } from '@/lib/structure'
+import { unitLocation } from '@/lib/structure-labels'
 import { loadCompanyProfile, type CompanyProfileData } from '@/lib/company-profile-server'
 import { getPriorityOption } from '@/lib/priority'
 import {
@@ -15,7 +16,7 @@ import {
   type TenantRequestListItem,
 } from '@/lib/tenant-requests'
 import { formatPHT } from '@/lib/utils'
-import type { Floor, Priority, TenantCompany, WorkOrderStatus } from '@/types'
+import type { Priority, TenantCompany, UnitType, WorkOrderStatus } from '@/types'
 
 export {
   isAwaitingTenant,
@@ -77,6 +78,7 @@ export interface TenantRequestRow {
   company_id?: string | null
   engineer_id?: string | null
   floors?: { label: string } | { label: string }[] | null
+  units?: { label: string; unit_type: UnitType } | { label: string; unit_type: UnitType }[] | null
   work_order_reports: TenantRequestReport | TenantRequestReport[] | null
 }
 
@@ -161,6 +163,7 @@ export async function getTenantServiceRequests(
       audit_report_url,
       cancellation_reason,
       floors(label),
+      units(label, unit_type),
       work_order_reports!work_order_reports_work_order_id_fkey(
         id, fault_description, location_notes, reported_by_name, reported_by_contact, tenant_lessee, urgency, photo_urls, created_at
       )
@@ -185,7 +188,7 @@ export function getTenantApprovalHref(slug: string, row: Pick<TenantRequestRow, 
 /** The plain list row for client components (drops the sign-off token hash and stored file URLs). */
 export function toTenantRequestListItem(slug: string, row: TenantRequestRow): TenantRequestListItem {
   const report = rowsOf(row.work_order_reports)[0]
-  const location = [rowsOf(row.floors)[0]?.label, report?.location_notes?.trim()].filter(Boolean).join(' · ')
+  const location = [unitLocation(rowsOf(row.floors)[0]?.label, rowsOf(row.units)[0]), report?.location_notes?.trim()].filter(Boolean).join(' · ')
   return {
     id: row.id,
     number: row.wo_number,
@@ -230,25 +233,30 @@ export async function getLatestEstimateTotals(context: TenantPortalContext, work
 
 export interface TenantCompanyContext {
   company: TenantCompany
-  floors: Floor[]
+  /** The units the company leases now (D39). */
+  units: CompanyUnit[]
+  /** The floors of those units. */
+  floors: Array<{ id: string; label: string }>
 }
 
-/** The tenant's company and its current floors, or null for tenants not linked to a company (D19). */
+/** The tenant's company and the units it leases, or null for tenants not linked to a company (D19). */
 export async function getTenantCompany(context: TenantPortalContext): Promise<TenantCompanyContext | null> {
   const companyId = context.actor.companyId
   if (!companyId) return null
 
-  const [{ data: company }, floors] = await Promise.all([
+  const [{ data: company }, units] = await Promise.all([
     context.service
       .from('tenant_companies')
       .select('*')
       .eq('id', companyId)
       .eq('property_id', context.property.id)
       .maybeSingle(),
-    loadCompanyFloors(context.service, context.property.id, companyId),
+    loadCompanyUnits(context.service, context.property.id, companyId),
   ])
   if (!company) return null
-  return { company: company as TenantCompany, floors }
+  const floors = new Map<string, string>()
+  for (const unit of units) if (unit.floorId && unit.floorLabel) floors.set(unit.floorId, unit.floorLabel)
+  return { company: company as TenantCompany, units, floors: [...floors].map(([id, label]) => ({ id, label })) }
 }
 
 const loadCompanyProfileOnce = cache((service: Service, propertyId: string, companyId: string) =>
@@ -265,7 +273,7 @@ export async function getTenantCompanyProfile(context: TenantPortalContext): Pro
   return loadCompanyProfileOnce(context.service, context.property.id, companyId)
 }
 
-/** Props for the new service report modal: requests are filed for the tenant's company and one of its floors. */
+/** Props for the new service report modal: requests are filed for the tenant's company and one of its units. */
 export async function getTenantRequestModalProps(context: TenantPortalContext, slug: string) {
   const companyContext = await getTenantCompany(context)
   return {
@@ -273,6 +281,6 @@ export async function getTenantRequestModalProps(context: TenantPortalContext, s
     defaultName: context.engineer.full_name,
     defaultContact: context.engineer.email || (context.user.email ?? ''),
     companyName: companyContext?.company.name,
-    floors: (companyContext?.floors ?? []).map((floor) => ({ id: floor.id, label: floor.label })),
+    units: (companyContext?.units ?? []).map((unit) => ({ id: unit.id, label: unit.location })),
   }
 }

@@ -1,5 +1,5 @@
 -- supabase/tests/rls_check.sql
--- Verifies the permission-driven RLS (migrations 022, 025, 026, 027, 029, 030, 031) against the data in this database. Run it on
+-- Verifies the permission-driven RLS (migrations 022, 025, 026, 027, 029, 030, 031, 032) against the data in this database. Run it on
 -- staging first: paste into the Supabase SQL Editor and run. It changes nothing: everything happens in a
 -- transaction that is rolled back. The result lists one row per failed check; an empty result means every check
 -- passed.
@@ -19,6 +19,8 @@
 --   * forms.view property → every form of the property except tenant drafts; assigned → only forms they review or
 --     requested; company → only their company's (drafts included); the detail tables follow the form; staff never
 --     see template audiences without property scope; control number counters are never readable (031)
+--   * units and leases with floors.view; tenants only the units their company leases now, the floors of those
+--     units and their own company's leases (032)
 --   * nothing of another property, no invitations, no organization rows without org_ids, no Data API writes
 -- For each active Org Admin (up to 100) it impersonates them with only `org_ids` in the claims: their organization
 -- and its members, no other organization, and every work order of the organization's properties.
@@ -68,6 +70,30 @@ where not (r.portal = any (k.portals))
    or (r.portal = 'tenant' and g.scope <> 'company')
    or r.is_locked;
 
+-- Units (032): every floor has its whole-floor unit; leases only on active, leasable units; a floor is either
+-- leased as a whole or divided, never both
+insert into rls_check_failures
+select null, f.property_id, null, 'floor has a whole-floor unit', format('%s has %s whole-floor units', f.label, count(u.id))
+from public.floors f
+left join public.units u on u.floor_id = f.id and u.unit_type = 'whole_floor'
+group by f.id, f.property_id, f.label
+having count(u.id) <> 1;
+
+insert into rls_check_failures
+select null, uo.property_id, null, 'lease on a usable unit', format('open lease on %s unit %s (active: %s)', u.unit_type, u.label, u.is_active)
+from public.unit_occupancies uo
+join public.units u on u.id = uo.unit_id
+where uo.ends_on is null and (not u.is_active or u.unit_type = 'common_area');
+
+insert into rls_check_failures
+select null, u.property_id, null, 'floor whole or divided', format('floor %s has an active whole-floor unit and suites', u.floor_id)
+from public.units u
+where u.unit_type = 'whole_floor' and u.is_active
+  and exists (
+    select 1 from public.units s
+    where s.floor_id = u.floor_id and s.is_active and s.unit_type in ('suite', 'residence')
+  );
+
 insert into rls_check_failures
 select e.email, e.property_id, null, 'member has a role', 'active member without a property role (no access)'
 from public.engineers e
@@ -102,7 +128,8 @@ declare
     'announcement_attachments', 'announcement_recipients', 'announcement_reads', 'announcement_reactions',
     'announcement_comments',
     'form_templates', 'form_template_versions', 'form_template_companies', 'form_submissions',
-    'form_submission_revisions', 'form_submission_events', 'form_submission_files', 'form_control_counters'
+    'form_submission_revisions', 'form_submission_events', 'form_submission_files', 'form_control_counters',
+    'units', 'unit_occupancies'
   ];
   v_table text;
 begin
@@ -322,6 +349,34 @@ begin
       null; -- expected
     end;
 
+    -- Units and leases (032): staff with floors.view, tenants only what their company leases now
+    select count(*) into v_bad from public.units where property_id <> m.property_id;
+    if v_bad > 0 then v_failed := v_failed || format('other-property units visible: %s', v_bad); end if;
+    if m.portal = 'tenant' then
+      select count(*) into v_bad from public.unit_occupancies where company_id is distinct from m.company_id;
+      if v_bad > 0 then v_failed := v_failed || format('leases of other companies visible: %s', v_bad); end if;
+      select count(*) into v_bad
+      from public.units u
+      where not exists (
+        select 1 from public.unit_occupancies uo
+        where uo.unit_id = u.id and uo.ends_on is null and uo.company_id = m.company_id
+      );
+      if v_bad > 0 then v_failed := v_failed || format('units not leased by the company visible: %s', v_bad); end if;
+      select count(*) into v_bad
+      from public.floors f
+      where not exists (
+        select 1 from public.units u
+        join public.unit_occupancies uo on uo.unit_id = u.id and uo.ends_on is null
+        where u.floor_id = f.id and uo.company_id = m.company_id
+      );
+      if v_bad > 0 then v_failed := v_failed || format('floors without a lease of the company visible: %s', v_bad); end if;
+    elsif not (m.license_ok and v_floors = 'property') then
+      select count(*) into v_bad from public.units;
+      if v_bad > 0 then v_failed := v_failed || format('units visible without floors.view: %s', v_bad); end if;
+      select count(*) into v_bad from public.unit_occupancies;
+      if v_bad > 0 then v_failed := v_failed || format('leases visible without floors.view: %s', v_bad); end if;
+    end if;
+
     -- Company contacts (029): staff with floors.view, tenants only their own company's
     if m.portal = 'tenant' then
       select count(*) into v_bad from public.tenant_company_contacts where company_id is distinct from m.company_id;
@@ -406,6 +461,18 @@ begin
     begin
       execute 'select public.set_form_control_floor(null, 1)';
       v_failed := v_failed || 'set_form_control_floor() callable by authenticated'::text;
+    exception when insufficient_privilege then
+      null; -- expected
+    end;
+    begin
+      execute 'update public.units set label = label where false';
+      v_failed := v_failed || 'update on units allowed'::text;
+    exception when insufficient_privilege then
+      null; -- expected
+    end;
+    begin
+      execute 'update public.unit_occupancies set ends_on = ends_on where false';
+      v_failed := v_failed || 'update on unit_occupancies allowed'::text;
     exception when insufficient_privilege then
       null; -- expected
     end;

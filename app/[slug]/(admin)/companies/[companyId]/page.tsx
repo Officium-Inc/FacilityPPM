@@ -8,7 +8,8 @@ import { companySetupStatus } from '@/lib/company-profile'
 import { loadCompanyProfile } from '@/lib/company-profile-server'
 import { describeAuditEntry } from '@/lib/provider/audit-labels'
 import { formatPHT, formatPHTDateTime } from '@/lib/utils'
-import type { WorkOrderStatus } from '@/types'
+import type { UnitType, WorkOrderStatus } from '@/types'
+import { unitLocation } from '@/lib/structure-labels'
 import CompanyDetailClient, { type CompanyActivity, type CompanyForm, type CompanyMember, type CompanyOccupancy, type CompanyRequest } from './CompanyDetailClient'
 
 interface Props {
@@ -61,8 +62,8 @@ export default async function CompanyPage({ params }: Props) {
 
   const [{ data: occupancyRows }, { data: memberRows }, requests, { data: auditRows }, { data: formRows }] = await Promise.all([
     service
-      .from('floor_occupancies')
-      .select('id, starts_on, ends_on, floors(label)')
+      .from('unit_occupancies')
+      .select('id, starts_on, ends_on, unit:units(label, unit_type, floor:floors(label))')
       .eq('property_id', property.id)
       .eq('company_id', companyId)
       .order('starts_on', { ascending: false }),
@@ -88,7 +89,11 @@ export default async function CompanyPage({ params }: Props) {
 
   const occupancies: CompanyOccupancy[] = (occupancyRows ?? []).map((row) => ({
     id: row.id as string,
-    floor: one(row.floors as { label: string } | { label: string }[] | null)?.label ?? 'Removed floor',
+    // The leased unit with its floor (D39)
+    floor: (() => {
+      const unit = one(row.unit as { label: string; unit_type: UnitType; floor: unknown } | { label: string; unit_type: UnitType; floor: unknown }[] | null)
+      return unit ? unitLocation(one(unit.floor as { label: string } | { label: string }[] | null)?.label, unit) ?? unit.label : 'Removed unit'
+    })(),
     from: formatPHT(row.starts_on as string),
     to: row.ends_on ? formatPHT(row.ends_on as string) : null,
   }))

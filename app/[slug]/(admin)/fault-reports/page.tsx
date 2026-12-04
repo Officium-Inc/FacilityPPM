@@ -7,7 +7,9 @@ import NewServiceRequestModal from './NewServiceRequestModal'
 import { requirePage } from '@/lib/authz/guard'
 import { can } from '@/lib/authz/permissions'
 import { applyWorkOrderScope } from '@/lib/authz/records'
-import { loadFloorsAndCompanies } from '@/lib/floors'
+import { loadCommonAreas, loadStructure } from '@/lib/structure'
+import { unitLocation } from '@/lib/structure-labels'
+import type { UnitType } from '@/types'
 
 interface Props {
   params: Promise<{ slug: string }>
@@ -22,11 +24,12 @@ export default async function ServiceRequestsPage({ params }: Props) {
   const { slug } = await params
   const { service, property, actor } = await requirePage(slug, 'workRequest.view')
   const canSubmit = can(actor, 'workRequest.submitOnBehalf')
-  const { companies } = await loadFloorsAndCompanies(service, property.id)
+  const [{ companies }, commonAreas] = await Promise.all([loadStructure(service, property.id), canSubmit ? loadCommonAreas(service, property.id) : Promise.resolve([])])
   const companyNames = new Map(companies.map((company) => [company.id, company.name]))
   const onBehalfCompanies = companies
     .filter((company) => company.is_active)
-    .map((company) => ({ id: company.id, name: company.name, floors: company.floors.map((floor) => ({ id: floor.id, label: floor.label })) }))
+    .map((company) => ({ id: company.id, name: company.name, units: company.units.map((unit) => ({ id: unit.id, label: unit.location })) }))
+  const commonAreaOptions = commonAreas.map((area) => ({ id: area.id, label: area.location }))
 
   // Query reactive work orders directly, embed fault reports as children
   const baseQuery = service
@@ -39,6 +42,7 @@ export default async function ServiceRequestsPage({ params }: Props) {
       created_at,
       company_id,
       floors(label),
+      units(label, unit_type),
       work_order_reports!work_order_reports_work_order_id_fkey(
         id, fault_description, location_notes, reported_by_name, urgency, created_at
       )
@@ -67,6 +71,7 @@ export default async function ServiceRequestsPage({ params }: Props) {
     created_at: string
     company_id: string | null
     floors: { label: string } | { label: string }[] | null
+    units: { label: string; unit_type: UnitType } | { label: string; unit_type: UnitType }[] | null
     work_order_reports: ReportRow | ReportRow[] | null
   }
 
@@ -86,7 +91,7 @@ export default async function ServiceRequestsPage({ params }: Props) {
           <h2 className="text-xl font-bold text-gray-900">Service Reports</h2>
           <p className="text-sm text-gray-500 mt-0.5">{rows.length} submitted</p>
         </div>
-        {canSubmit && <NewServiceRequestModal slug={slug} companies={onBehalfCompanies} />}
+        {canSubmit && <NewServiceRequestModal slug={slug} companies={onBehalfCompanies} commonAreas={commonAreaOptions} />}
       </div>
 
       {rows.length === 0 ? (
@@ -95,7 +100,7 @@ export default async function ServiceRequestsPage({ params }: Props) {
           <p className="text-gray-500 text-sm">No service reports submitted yet.</p>
           {canSubmit && (
             <div className="mt-4">
-              <NewServiceRequestModal slug={slug} companies={onBehalfCompanies} triggerLabel="Submit your first report" variant="link" />
+              <NewServiceRequestModal slug={slug} companies={onBehalfCompanies} commonAreas={commonAreaOptions} triggerLabel="Submit your first report" variant="link" />
             </div>
           )}
         </div>
@@ -105,7 +110,7 @@ export default async function ServiceRequestsPage({ params }: Props) {
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-gray-50 border-b border-gray-100">
-                  {['WO #', 'Description', 'Company / Floor', 'Location', 'Reported By', 'Priority', 'Status', 'Submitted'].map((h) => (
+                  {['WO #', 'Description', 'Company / Unit', 'Location', 'Reported By', 'Priority', 'Status', 'Submitted'].map((h) => (
                     <th key={h} className="text-left px-5 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">
                       {h}
                     </th>
@@ -115,7 +120,7 @@ export default async function ServiceRequestsPage({ params }: Props) {
               <tbody className="divide-y divide-gray-100">
                 {rows.map((wo) => {
                   const r = rowsOf(wo.work_order_reports)[0]
-                  const floor = rowsOf(wo.floors)[0]
+                  const place = unitLocation(rowsOf(wo.floors)[0]?.label, rowsOf(wo.units)[0])
                   return (
                     <tr key={wo.id} className="hover:bg-gray-50 transition-colors">
                       <td className="px-5 py-3">
@@ -129,13 +134,11 @@ export default async function ServiceRequestsPage({ params }: Props) {
                       <td className="px-5 py-3 text-gray-700 max-w-xs truncate">{r?.fault_description ?? '—'}</td>
                       <td className="px-5 py-3 text-gray-600">
                         {wo.company_id ? (
-                          <>
-                            <div>{companyNames.get(wo.company_id) ?? '—'}</div>
-                            {floor && <div className="text-xs text-gray-400">{floor.label}</div>}
-                          </>
+                          <div>{companyNames.get(wo.company_id) ?? '—'}</div>
                         ) : (
                           <span className="text-xs text-gray-400">Staff only</span>
                         )}
+                        {place && <div className="text-xs text-gray-400">{place}</div>}
                       </td>
                       <td className="px-5 py-3 text-gray-600">{r?.location_notes ?? '—'}</td>
                       <td className="px-5 py-3 text-gray-600">{r?.reported_by_name ?? '—'}</td>

@@ -6,6 +6,7 @@ import { can, type Action } from '@/lib/authz/permissions'
 import { FORM_SUBMISSION_SCOPE_COLUMNS, submissionScopeRecord } from '@/lib/authz/records'
 import { loadMembersWithPermission } from '@/lib/property-roles'
 import { phtDate } from '@/lib/time'
+import { loadCompanyUnits } from '@/lib/structure'
 import { fileRouteUrl } from '@/lib/storage-urls'
 import { BUILTIN_FORMS, BUILTIN_FORM_KEYS, isBuiltinFormKey, type BuiltinFormKey } from './builtin'
 import {
@@ -236,9 +237,9 @@ export async function loadPrefillContext(
   member: { name: string; email: string; engineerId: string | null },
   workOrderNumber: string | null = null
 ): Promise<PrefillContext> {
-  const [{ data: company }, { data: floors }, { data: representative }, { data: memberRow }] = await Promise.all([
+  const [{ data: company }, units, { data: representative }, { data: memberRow }] = await Promise.all([
     service.from('tenant_companies').select('*').eq('id', companyId).eq('property_id', propertyId).maybeSingle(),
-    service.from('floor_occupancies').select('floors(label)').eq('property_id', propertyId).eq('company_id', companyId).is('ends_on', null),
+    loadCompanyUnits(service, propertyId, companyId),
     service
       .from('tenant_company_contacts')
       .select('full_name, phone, email')
@@ -249,12 +250,8 @@ export async function loadPrefillContext(
       .maybeSingle(),
     member.engineerId ? service.from('engineers').select('phone').eq('id', member.engineerId).maybeSingle() : Promise.resolve({ data: null }),
   ])
-  const floorLabels = (floors ?? [])
-    .map((row) => {
-      const value = (row as { floors: { label: string } | { label: string }[] | null }).floors
-      return (Array.isArray(value) ? value[0] : value)?.label
-    })
-    .filter((label): label is string => Boolean(label))
+  // The spaces the company leases ("12F · 12A", "14F (whole floor)"), for fields like Area of works (D39)
+  const floorLabels = units.map((unit) => unit.location)
   const companyRow = (company ?? {}) as Record<string, string | null>
   return {
     company: {

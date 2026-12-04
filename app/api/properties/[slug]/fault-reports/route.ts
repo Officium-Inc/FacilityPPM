@@ -3,7 +3,7 @@ import { logWorkOrderEvent } from '@/lib/work-order-events'
 import { authorizeForSlug, requireSession } from '@/lib/authz/guard'
 import { actorLog } from '@/lib/authz/actor'
 import { isPriority } from '@/lib/priority'
-import { resolveRequestFloor } from '@/lib/floors'
+import { resolveRequestUnit } from '@/lib/structure'
 
 /** Staff record a service report on behalf of a tenant. Tenants use /api/service-requests. */
 const WORK_ORDER_TYPES = ['ppm', 'reactive', 'statutory', 'project']
@@ -32,6 +32,7 @@ export async function POST(request: NextRequest, { params }: Params) {
     type: rawType,
     priority: rawPriority,
     companyId: rawCompanyId,
+    unitId: rawUnitId,
     floorId: rawFloorId,
   } = body as {
     faultDescription?: string
@@ -42,6 +43,7 @@ export async function POST(request: NextRequest, { params }: Params) {
     type?: string
     priority?: string
     companyId?: string
+    unitId?: string
     floorId?: string
   }
 
@@ -56,9 +58,9 @@ export async function POST(request: NextRequest, { params }: Params) {
   const priority = isPriority(rawPriority) ? rawPriority : urgency
   const type = rawType && WORK_ORDER_TYPES.includes(rawType) ? rawType : 'reactive'
 
-  // On-behalf reports name the tenant company (and floor) so the company sees them in its portal
+  // On-behalf reports name the tenant company (and its unit) so the company sees them in its portal; staff may
+  // also name a common area of the property (D39)
   let companyId: string | null = null
-  let floorId: string | null = null
   if (rawCompanyId) {
     const { data: company } = await service
       .from('tenant_companies')
@@ -68,11 +70,10 @@ export async function POST(request: NextRequest, { params }: Params) {
       .eq('is_active', true)
       .maybeSingle()
     if (!company) return NextResponse.json({ error: 'Company not found in this property.' }, { status: 400 })
-    const floor = await resolveRequestFloor(service, propertyId, company.id as string, rawFloorId)
-    if (!floor.ok) return NextResponse.json({ error: floor.error }, { status: 400 })
     companyId = company.id as string
-    floorId = floor.floorId
   }
+  const unit = await resolveRequestUnit(service, propertyId, companyId, { unitId: rawUnitId, floorId: rawFloorId }, { allowCommonAreas: true })
+  if (!unit.ok) return NextResponse.json({ error: unit.error }, { status: 400 })
 
   // Generate WO number (REPT- prefix for fault reports)
   const woNumber = `REPT-${Date.now().toString(36).toUpperCase()}`
@@ -83,7 +84,8 @@ export async function POST(request: NextRequest, { params }: Params) {
     .insert({
       property_id: propertyId,
       company_id: companyId,
-      floor_id: floorId,
+      floor_id: unit.floorId,
+      unit_id: unit.unitId,
       wo_number: woNumber,
       type,
       status: 'new_report',

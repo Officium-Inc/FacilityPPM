@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation'
 import { requirePage } from '@/lib/authz/guard'
-import { sortFloors } from '@/lib/floors'
+import { sortFloors } from '@/lib/structure-labels'
 import {
   bodyForClient,
   loadAnnouncement,

@@ -2,7 +2,7 @@ import { requirePage } from '@/lib/authz/guard'
 import { can } from '@/lib/authz/permissions'
 import { applyWorkOrderScope } from '@/lib/authz/records'
 import { companySetupStatus, type CompanyContact } from '@/lib/company-profile'
-import { loadFloorsAndCompanies } from '@/lib/floors'
+import { loadStructure } from '@/lib/structure'
 import CompaniesClient, { type CompanyListRow } from './CompaniesClient'
 
 interface Props {
@@ -34,7 +34,7 @@ export default async function CompaniesPage({ params, searchParams }: Props) {
     : null
 
   const [{ floors, companies }, { data: contactRows }, { data: memberRows }, openOrders] = await Promise.all([
-    loadFloorsAndCompanies(service, property.id),
+    loadStructure(service, property.id),
     service.from('tenant_company_contacts').select('company_id, kind, full_name, job_title, email, phone').eq('property_id', property.id),
     service
       .from('engineers')
@@ -71,6 +71,7 @@ export default async function CompaniesPage({ params, searchParams }: Props) {
       contactPhone: company.contact_phone,
       isActive: company.is_active,
       floors: company.floors.map((floor) => ({ id: floor.id, label: floor.label })),
+      units: company.units.map((unit) => unit.location),
       users: usersByCompany.get(company.id) ?? 0,
       openRequests: canViewRequests ? openByCompany.get(company.id) ?? 0 : null,
       setupComplete: Boolean(company.setup_completed_at) || status.complete,
