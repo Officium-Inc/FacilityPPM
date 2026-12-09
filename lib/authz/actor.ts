@@ -38,6 +38,7 @@ export type Actor = ProviderActor | MemberActor
 /** Why a property refused the user (server logs only; never shown to the user). */
 export type RefusalReason =
   | 'no-property'
+  | 'lookup-failed'
   | 'not-listed'
   | 'no-member-row'
   | 'other-organization'
@@ -99,22 +100,34 @@ export async function resolveMembership(
   const orgIds = userOrgIds(user)
   if (!direct && orgIds.length === 0) return { status: 'no-access', reason: 'not-listed' }
 
+  // No embed of tenant_companies here: since 029 engineers and tenant_companies are linked twice (company_id and
+  // tenant_companies.setup_completed_by), so an unhinted embed fails as ambiguous and every member was refused.
+  // The company is read separately below, for tenant-portal members only.
   const loadMemberRow = () => service
     .from('engineers')
     .select(
-      `id, full_name, email, is_active, company_id, company:tenant_companies(is_active), property:properties(organization_id), property_role:property_roles(${PROPERTY_ROLE_COLUMNS})`
+      `id, full_name, email, is_active, company_id, property:properties(organization_id), property_role:property_roles(${PROPERTY_ROLE_COLUMNS})`
     )
     .eq('user_id', user.id)
     .eq('property_id', propertyId)
     .maybeSingle()
 
-  let { data } = await loadMemberRow()
+  let { data, error } = await loadMemberRow()
+  if (error) {
+    // Fail closed, but never silently: a broken query looks exactly like a missing member row
+    console.error('[authz] could not load the member row:', error.message)
+    return { status: 'no-access', reason: 'lookup-failed' }
+  }
 
   // An Org Admin reaches the property through their organization's Administrator row (D30). When that row is
   // missing or lost its role, repair it (only for an active Org Admin of the property's organization), then read again.
   if (!direct && (!data || (data.is_active !== false && !parsePropertyRole(data.property_role)))) {
     const repair = await repairOrgAdministratorRows(service, user.id, { propertyId })
-    if (repair.changed > 0) ({ data } = await loadMemberRow())
+    if (repair.changed > 0) ({ data, error } = await loadMemberRow())
+    if (error) {
+      console.error('[authz] could not load the member row:', error.message)
+      return { status: 'no-access', reason: 'lookup-failed' }
+    }
   }
 
   if (!data) return { status: 'no-access', reason: 'no-member-row' }
@@ -131,9 +144,18 @@ export async function resolveMembership(
   if (role.propertyId && role.propertyId !== propertyId) return { status: 'no-access', reason: 'role-of-other-property' }
 
   // Only tenant-portal members belong to a company; a deactivated company counts as not linked (D19)
-  const companyRow = data.company as { is_active?: boolean } | { is_active?: boolean }[] | null
-  const companyActive = (Array.isArray(companyRow) ? companyRow[0] : companyRow)?.is_active === true
-  const companyId = role.portal === 'tenant' && companyActive ? ((data.company_id as string | null) ?? null) : null
+  let companyId: string | null = null
+  const memberCompanyId = (data.company_id as string | null) ?? null
+  if (role.portal === 'tenant' && memberCompanyId) {
+    const { data: company, error: companyError } = await service
+      .from('tenant_companies')
+      .select('is_active')
+      .eq('id', memberCompanyId)
+      .eq('property_id', propertyId)
+      .maybeSingle()
+    if (companyError) console.error('[authz] could not load the member’s company:', companyError.message)
+    if (company?.is_active === true) companyId = memberCompanyId
+  }
 
   return {
     status: 'ok',
