@@ -1,5 +1,6 @@
 import type { SupabaseClient, User } from '@supabase/supabase-js'
 import { isOrgRole, type OrgRole } from '@/lib/org/roles'
+import { repairOrgAdministratorRows } from '@/lib/org/provisioning'
 import type { Permissions, Portal } from './catalog'
 import { PROPERTY_ROLE_COLUMNS, parsePropertyRole } from './property-role'
 import type { SystemRoleKey, WorkType } from './templates'
@@ -88,7 +89,7 @@ export async function resolveMembership(
   const orgIds = userOrgIds(user)
   if (!direct && orgIds.length === 0) return { status: 'no-access' }
 
-  const { data } = await service
+  const loadMemberRow = () => service
     .from('engineers')
     .select(
       `id, full_name, email, is_active, company_id, company:tenant_companies(is_active), property:properties(organization_id), property_role:property_roles(${PROPERTY_ROLE_COLUMNS})`
@@ -96,6 +97,15 @@ export async function resolveMembership(
     .eq('user_id', user.id)
     .eq('property_id', propertyId)
     .maybeSingle()
+
+  let { data } = await loadMemberRow()
+
+  // An Org Admin reaches the property through their organization's Administrator row (D30). When that row is
+  // missing or lost its role, repair it (only for an active Org Admin of the property's organization), then read again.
+  if (!direct && (!data || (data.is_active !== false && !parsePropertyRole(data.property_role)))) {
+    const repair = await repairOrgAdministratorRows(service, user.id, { propertyId })
+    if (repair.changed > 0) ({ data } = await loadMemberRow())
+  }
 
   if (!data) return { status: 'no-access' }
   if (!direct) {

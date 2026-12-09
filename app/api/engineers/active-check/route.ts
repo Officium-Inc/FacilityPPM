@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { requireSession } from '@/lib/authz/guard'
 import { syncUserAccess } from '@/lib/auth-users'
 import { resolveHome } from '@/lib/access'
+import { isProviderUser } from '@/lib/authz/actor'
+import { repairOrgAdministratorRows } from '@/lib/org/provisioning'
 
 /**
  * Login check. Rebuilds the user's access lists (app_metadata) from the database rows, then answers where
@@ -13,6 +15,9 @@ export async function POST() {
   const session = await requireSession()
   if (!session.ok) return session.response
   const { user, service } = session
+
+  // Owners and Org Admins get back any Administrator row of their organization's properties that went missing (D30)
+  if (!isProviderUser(user)) await repairOrgAdministratorRows(service, user.id)
 
   const sync = await syncUserAccess(service, user.id)
   if (sync.error) console.error('[login] could not sync access lists:', sync.error)

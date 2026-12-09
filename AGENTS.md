@@ -674,6 +674,7 @@ and "031" (legacy drop) mean 034 and 035.
 | A tenant form was marked "seen" though nobody opened it | Marking on render: link prefetching renders the page | The detail page POSTs `/seen` from the browser after mount (`x-no-progress`); the server ignores the Platform Admin |
 | Staff can see a tenant's unsent form, or its files/history | A policy or query without the draft rule | Lists use `applySubmissionScope()`, records `authorizeSubmission()` / `isStaffVisibleSubmission()`; every form detail policy goes through `private.visible_form_submission_ids()` |
 | An Org Admin's Administrator row was edited from the property and then "restored" wrongly | Org-managed rows changed outside the organization | Property member routes answer 409 for rows with `org_member_id`; change Org Admins on the organization |
+| An Owner / Org Admin clicks "Open" on a property and lands on the login page with "does not have access to that property" | Their org-managed Administrator row in that property was never created or lost its role (provisioning errors are only logged), so `resolveMembership()` answers no-access and `requirePage()` signs them out | `repairOrgAdministratorRows()` (`lib/org/provisioning.ts`) re-creates missing rows and restores the role, at sign-in and when an Org Admin opens a property; it never reactivates rows or touches blocked organizations |
 
 ---
 
