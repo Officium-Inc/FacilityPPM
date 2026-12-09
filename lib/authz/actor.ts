@@ -35,9 +35,19 @@ export interface MemberActor {
 
 export type Actor = ProviderActor | MemberActor
 
+/** Why a property refused the user (server logs only; never shown to the user). */
+export type RefusalReason =
+  | 'no-property'
+  | 'not-listed'
+  | 'no-member-row'
+  | 'other-organization'
+  | 'deactivated'
+  | 'no-role'
+  | 'role-of-other-property'
+
 export type Membership =
   | { status: 'ok'; actor: Actor }
-  | { status: 'no-access' | 'deactivated' }
+  | { status: 'no-access' | 'deactivated'; reason?: RefusalReason }
 
 export function isProviderUser(user: Pick<User, 'app_metadata'>) {
   return user.app_metadata?.role === 'provider'
@@ -84,10 +94,10 @@ export async function resolveMembership(
     }
   }
 
-  if (!propertyId) return { status: 'no-access' }
+  if (!propertyId) return { status: 'no-access', reason: 'no-property' }
   const direct = userPropertyIds(user).includes(propertyId)
   const orgIds = userOrgIds(user)
-  if (!direct && orgIds.length === 0) return { status: 'no-access' }
+  if (!direct && orgIds.length === 0) return { status: 'no-access', reason: 'not-listed' }
 
   const loadMemberRow = () => service
     .from('engineers')
@@ -107,17 +117,18 @@ export async function resolveMembership(
     if (repair.changed > 0) ({ data } = await loadMemberRow())
   }
 
-  if (!data) return { status: 'no-access' }
+  if (!data) return { status: 'no-access', reason: 'no-member-row' }
   if (!direct) {
     const propertyRow = data.property as { organization_id?: string | null } | { organization_id?: string | null }[] | null
     const organizationId = (Array.isArray(propertyRow) ? propertyRow[0] : propertyRow)?.organization_id ?? null
-    if (!organizationId || !orgIds.includes(organizationId)) return { status: 'no-access' }
+    if (!organizationId || !orgIds.includes(organizationId)) return { status: 'no-access', reason: 'other-organization' }
   }
-  if (data.is_active === false) return { status: 'deactivated' }
+  if (data.is_active === false) return { status: 'deactivated', reason: 'deactivated' }
 
   // No role, a role of another property or a malformed one: no access (fail closed)
   const role = parsePropertyRole(data.property_role)
-  if (!role || (role.propertyId && role.propertyId !== propertyId)) return { status: 'no-access' }
+  if (!role) return { status: 'no-access', reason: 'no-role' }
+  if (role.propertyId && role.propertyId !== propertyId) return { status: 'no-access', reason: 'role-of-other-property' }
 
   // Only tenant-portal members belong to a company; a deactivated company counts as not linked (D19)
   const companyRow = data.company as { is_active?: boolean } | { is_active?: boolean }[] | null

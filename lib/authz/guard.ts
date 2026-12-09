@@ -10,6 +10,7 @@ import {
   isProviderUser,
   resolveMembership,
   resolveOrgMembership,
+  userOrgIds,
   type Actor,
   type OrgActor,
   type ProviderActor,
@@ -256,6 +257,14 @@ export async function requirePage(slug: string, action: Action): Promise<PageCon
 
   const { property, service, membership } = result
   if (membership.status !== 'ok') {
+    // The sign-in page only says "no access"; the log says why (e.g. no member row, no role)
+    console.warn('[authz] property refused the user:', {
+      userId: user.id,
+      property: property.slug,
+      status: membership.status,
+      reason: membership.reason ?? null,
+      orgAdmin: userOrgIds(user).length > 0,
+    })
     redirect(`/api/auth/sign-out?next=/login&reason=${membership.status}`)
   }
 
