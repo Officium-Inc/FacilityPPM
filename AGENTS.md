@@ -756,9 +756,17 @@ All stored in `.env.local` (not committed).
 On-demand skills live in `.github/skills/<name>/` (committed; `.gitignore` re-includes `.github/skills/**/*.md`).
 Agents load a skill when its `description` matches the task, or explicitly via `/<skill-name>`.
 
+Claude Code reads skills from `.claude/skills/<name>/SKILL.md`, not `.github/skills`, so every skill above has a pointer
+there: the same `name`, `description` and `argument-hint`, and a body that says to read the `.github/skills` copy (one
+source of truth; its relative paths and `{baseDir}` mean the `.github/skills/<name>/` folder). Pointers leave out
+`allowed-tools`, so no skill pre-approves tools in Claude Code. `.gitignore` re-includes `.claude/skills/**/*.md`.
+When you add, rename or re-vendor a skill, add or update its pointer (keep the description identical).
+
 | Skill | Use for | Source (pinned) | License |
 |-------|---------|-----------------|---------|
 | `facilityppm-tenant-isolation` | **Project-specific.** Provider/Admin/Tenant role matrix, Supabase authz + RLS rules, audit script | this repo | — |
+| `facilityppm-document-forms` | **Project-specific.** Document form builder (D38): editor, whitelist, fields, on-screen form, PDF; checklist for a new block or field type | this repo | — |
+| `tiptap` | Tiptap 3: setup, custom extensions and nodes, React, where to read docs and source | `ueberdosis/tiptap@df426b0` `.agents/skills/tiptap` | MIT (`LICENSE.md`) |
 | `security-best-practices` | Next.js / React / TS secure-by-default review & report (explicit request) | `openai/skills@49f948f` `skills/.curated/security-best-practices` | see `LICENSE.txt` |
 | `security-threat-model` | Repo-grounded threat model: trust boundaries, abuse paths (explicit request) | `openai/skills@49f948f` `skills/.curated/security-threat-model` | see `LICENSE.txt` |
 | `supabase` | Supabase Auth, SSR, RLS, Storage, CLI; security checklist | `supabase/agent-skills@c9be0e9` `skills/supabase` | MIT |
@@ -769,7 +777,8 @@ Agents load a skill when its `description` matches the task, or explicitly via `
 | `vercel-react-best-practices` | React / Next.js performance patterns (not security) | `vercel-labs/agent-skills@1a2c79d` `skills/react-best-practices` | MIT |
 
 Full commit SHAs: openai `49f948faa9258a0c61caceaf225e179651397431`, supabase `c9be0e931b7930f7d02126d04774d904c381e7d7`,
-trailofbits `711af095215ad4ecde5b90cd1d0124b3f1c4ca9e`, vercel-labs `1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62`.
+trailofbits `711af095215ad4ecde5b90cd1d0124b3f1c4ca9e`, vercel-labs `1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62`,
+tiptap `df426b08d56777e102f40c5c4dc940c86387cb5d`.
 
 **Tenant-isolation audit** (report-only, needs `pnpm install` for `typescript`):
 
@@ -788,5 +797,13 @@ node .github/skills/facilityppm-tenant-isolation/scripts/audit-tenant-isolation.
 - `supabase` skill: its feedback flow can file a **public** GitHub issue on `supabase/agent-skills` (after asking) —
   never include project code, schema, or data in it. Don't let it create `.mcp.json` without review.
 - Trail of Bits frontmatter (`allowed-tools`) and `agents/openai.yaml` files are tool-specific metadata; Copilot ignores them.
+- `tiptap` skill: reads tiptap.dev docs online (`.md` pages, `llms.txt`) and the installed `node_modules/@tiptap/*`
+  source, may run `npm view @tiptap/core version`, and as a last resort suggests a shallow `git clone` of the Tiptap repo
+  into `.reference/` (git-ignored; usually unnecessary). Its rules for contributing to Tiptap (changesets, demos) never
+  apply here. It defaults new React code to the Composable API (`<Tiptap>` + `useTiptap()`); our editors use
+  `useEditor` + `<EditorContent>`, which it still supports: keep them consistent. Its Pro/Cloud topics (Pages,
+  Conversion/DOCX, Comments, Tracked changes, AI Toolkit, Collaboration) need a paid Tiptap account: don't add them
+  without asking. Every `@tiptap/*` package is pinned to one exact version in `package.json` (3.35.2, no `^`): upgrade
+  them all together (`npm view @tiptap/core version` for the latest), so the lockfile keeps a single `@tiptap/core`.
 - **Updating**: re-vendor from a new commit SHA, review the diff for prompt-injection / unexpected commands, update
   this table. Never pull skills from unpinned branches.
