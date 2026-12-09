@@ -7,11 +7,11 @@ import { FORM_SUBMISSION_SCOPE_COLUMNS, submissionScopeRecord } from '@/lib/auth
 import { loadMembersWithPermission } from '@/lib/property-roles'
 import { phtDate } from '@/lib/time'
 import { loadCompanyUnits } from '@/lib/structure'
-import { fileRouteUrl } from '@/lib/storage-urls'
+import { fileRouteUrl, formTemplateImageUrl } from '@/lib/storage-urls'
 import { BUILTIN_FORMS, BUILTIN_FORM_KEYS, isBuiltinFormKey, type BuiltinFormKey } from './builtin'
+import { parseTemplateSchema, type DocumentParseOptions } from './document'
 import {
   applyOverrides,
-  parseFormSchema,
   parseRequiredDocuments,
   type FormData,
   type FormSchema,
@@ -113,13 +113,23 @@ export interface FileRow {
 
 export const FILE_COLUMNS = 'id, submission_id, requirement_key, file_url, file_name, mime_type, size_bytes, created_at'
 
-/** The schema a template publishes next (its draft): custom fields, or a built-in form with its overrides. */
-export function draftSchemaOf(template: Pick<TemplateRow, 'kind' | 'builtin_key' | 'draft_schema' | 'draft_overrides'>): { schema: FormSchema } | { error: string } {
+/** Images a document form may show: only this template's own uploads (stored URL form). */
+export function templateDocumentOptions(template: Pick<TemplateRow, 'id' | 'property_id'>): DocumentParseOptions {
+  return { normalizeImage: (src) => formTemplateImageUrl(src, template.property_id, template.id) }
+}
+
+/**
+ * The schema a template publishes next (its draft): a built-in form with its overrides, or a custom form (a field
+ * list, or a document form, D38).
+ */
+export function draftSchemaOf(
+  template: Pick<TemplateRow, 'id' | 'property_id' | 'kind' | 'builtin_key' | 'draft_schema' | 'draft_overrides'>
+): { schema: FormSchema } | { error: string } {
   if (template.kind === 'builtin') {
     if (!isBuiltinFormKey(template.builtin_key)) return { error: 'Unknown built-in form.' }
     return { schema: applyOverrides(BUILTIN_FORMS[template.builtin_key].schema, template.draft_overrides) }
   }
-  return parseFormSchema(template.draft_schema)
+  return parseTemplateSchema(template.draft_schema, templateDocumentOptions(template))
 }
 
 /**

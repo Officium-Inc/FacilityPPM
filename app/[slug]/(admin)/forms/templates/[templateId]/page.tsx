@@ -1,8 +1,9 @@
 import { notFound } from 'next/navigation'
 import { requirePage } from '@/lib/authz/guard'
 import { BUILTIN_FORMS, isBuiltinFormKey } from '@/lib/forms/builtin'
-import { parseFormSchema, parseRequiredDocuments, type FormSchema } from '@/lib/forms/schema'
-import { draftState, loadReviewers, loadTemplate, type VersionRow } from '@/lib/forms/server'
+import { mapDocumentImages, parseTemplateSchema } from '@/lib/forms/document'
+import { parseRequiredDocuments, type FormSchema } from '@/lib/forms/schema'
+import { draftState, loadReviewers, loadTemplate, templateDocumentOptions, type VersionRow } from '@/lib/forms/server'
 import { fileRouteUrl } from '@/lib/storage-urls'
 import TemplateEditorClient, { type BuiltinRequiredField, type VersionItem } from './TemplateEditorClient'
 
@@ -54,8 +55,12 @@ export default async function FormTemplatePage({ params }: Props) {
 
   let customSchema: FormSchema | null = null
   if (template.kind === 'custom') {
-    const parsed = parseFormSchema(template.draft_schema)
+    const parsed = parseTemplateSchema(template.draft_schema, templateDocumentOptions(template))
     customSchema = 'schema' in parsed ? parsed.schema : current?.schema ?? null
+    // Document forms: the editor shows images through the authenticated file route
+    if (customSchema?.layout === 'document' && customSchema.document) {
+      customSchema = { ...customSchema, document: mapDocumentImages(customSchema.document, (src) => fileRouteUrl(src)) }
+    }
   }
   const documents = parseRequiredDocuments(template.draft_documents)
   const nextControl = Number(counter?.last_value ?? 0) + 1

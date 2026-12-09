@@ -42,3 +42,65 @@ export const FILLED: Record<string, FormData> = {
     ack_signature: SIGNATURE, ack_date: '2026-12-05',
   },
 }
+
+export const IMAGE_OK = 'https://proj.supabase.co/storage/v1/object/public/receipts/form-templates/p/t/img-1.png'
+
+/** A document with every kind of block (the sample used across the document tests). */
+export const SAMPLE_DOCUMENT = {
+  type: 'doc',
+  content: [
+    { type: 'heading', attrs: { level: 1, textAlign: 'center' }, content: [{ type: 'text', text: 'Move-in Request' }] },
+    {
+      type: 'paragraph',
+      content: [
+        { type: 'text', text: 'Company: ', marks: [{ type: 'bold' }] },
+        { type: 'token', attrs: { binding: 'company.name' } },
+        { type: 'text', text: '  No. ' },
+        { type: 'controlNo' },
+      ],
+    },
+    {
+      type: 'paragraph',
+      content: [
+        { type: 'text', text: 'Move-in date: ' },
+        { type: 'field', attrs: { key: 'move_date', kind: 'date', label: 'Move-in date', required: true, size: 'short' } },
+        { type: 'text', text: ' Elevator needed? ' },
+        { type: 'field', attrs: { key: 'elevator', kind: 'yes_no', label: 'Elevator needed', required: true } },
+      ],
+    },
+    {
+      type: 'paragraph',
+      content: [
+        { type: 'text', text: 'Elevator slot: ' },
+        { type: 'field', attrs: { key: 'slot', kind: 'select', label: 'Elevator slot', options: ['Morning', 'Afternoon'], requiredIf: { anyYes: ['elevator'] } } },
+      ],
+    },
+    {
+      type: 'table',
+      content: [
+        { type: 'tableRow', content: [{ type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Contact' }] }] }, { type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Phone' }] }] }] },
+        {
+          type: 'tableRow',
+          content: [
+            { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'field', attrs: { key: 'contact', kind: 'text', label: 'Contact person', required: true } }] }] },
+            { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'field', attrs: { key: 'phone', kind: 'text', label: 'Phone', format: 'phone' } }] }] },
+          ],
+        },
+      ],
+    },
+    { type: 'repeatingTable', attrs: { key: 'items', label: 'Items', columns: [{ label: 'Item', type: 'text', required: true }, { label: 'Qty', type: 'number' }], maxRows: 20, pdfRows: 6 } },
+    { type: 'notice', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Moves happen after office hours only.' }] }] },
+    { type: 'pageBreak' },
+    {
+      type: 'columns',
+      content: [
+        { type: 'column', content: [{ type: 'longText', attrs: { key: 'notes', label: 'Notes', lines: 3 } }] },
+        { type: 'column', content: [{ type: 'image', attrs: { src: IMAGE_OK, width: 50 } }] },
+      ],
+    },
+    { type: 'acknowledgement', attrs: { key: 'rules_ack', label: 'House rules', statement: 'I have read the house rules.', required: true } },
+    { type: 'signatureBlock', attrs: { key: 'tenant_sig', label: 'Requested by', required: true, withName: true, withDate: true } },
+    { type: 'signatureBlock', attrs: { key: 'approved', label: 'Approved by', filledBy: 'staff', withName: true, withDate: false } },
+    { type: 'paragraph' },
+  ],
+}

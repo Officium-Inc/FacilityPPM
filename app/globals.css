@@ -46,3 +46,29 @@ body {
 .rich-text-editor .ProseMirror img.ProseMirror-selectednode {
   outline: 2px solid #16a34a;
 }
+
+/* Document form editor (D38): the form as a page */
+.doc-editor .ProseMirror { outline: none; }
+.doc-editor .ProseMirror > * + * { margin-top: 0.5rem; }
+.doc-editor .ProseMirror p { line-height: 1.9; }
+.doc-editor .ProseMirror h1 { font-size: 1.25rem; font-weight: 700; }
+.doc-editor .ProseMirror h2 { font-size: 1.1rem; font-weight: 600; }
+.doc-editor .ProseMirror h3 { font-size: 1rem; font-weight: 600; }
+.doc-editor .ProseMirror ul { list-style: disc; padding-left: 1.5rem; }
+.doc-editor .ProseMirror ol { list-style: decimal; padding-left: 1.5rem; }
+.doc-editor .ProseMirror table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 0.5rem 0; overflow: hidden; }
+.doc-editor .ProseMirror td,
+.doc-editor .ProseMirror th { border: 1px solid #d1d5db; padding: 0.25rem 0.5rem; vertical-align: top; position: relative; }
+.doc-editor .ProseMirror th { background: #f9fafb; font-weight: 600; text-align: left; }
+.doc-editor .ProseMirror td p,
+.doc-editor .ProseMirror th p { line-height: 1.6; }
+.doc-editor .ProseMirror .selectedCell::after { content: ''; position: absolute; inset: 0; background: rgba(22, 163, 74, 0.12); pointer-events: none; }
+.doc-editor .ProseMirror .column-resize-handle { position: absolute; right: -2px; top: 0; bottom: 0; width: 4px; background: #16a34a; pointer-events: none; }
+.doc-editor .ProseMirror.resize-cursor { cursor: col-resize; }
+.doc-editor .ProseMirror .doc-notice { background: #f9fafb; border-left: 4px solid #9ca3af; border-radius: 0 0.5rem 0.5rem 0; padding: 0.5rem 1rem; }
+.doc-editor .ProseMirror .doc-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+.doc-editor .ProseMirror .doc-column { border: 1px dashed #e5e7eb; border-radius: 0.5rem; padding: 0.25rem 0.5rem; min-width: 0; }
+.doc-editor .ProseMirror img { max-width: 100%; height: auto; margin: 0.5rem auto; border-radius: 0.25rem; }
+.doc-editor .ProseMirror img.ProseMirror-selectednode { outline: 2px solid #16a34a; }
+.doc-editor .ProseMirror hr { border-color: #d1d5db; margin: 1rem 0; }
+.doc-editor .ProseMirror hr.ProseMirror-selectednode { border-color: #16a34a; }

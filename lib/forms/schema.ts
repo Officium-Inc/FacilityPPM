@@ -5,6 +5,8 @@
  * and the PDFs share it.
  */
 
+import type { FormDocument } from './document'
+
 export const FIELD_TYPES = ['section', 'text', 'textarea', 'date', 'time', 'datetime', 'number', 'select', 'yes_no', 'checkbox', 'table', 'signature'] as const
 export type FieldType = (typeof FIELD_TYPES)[number]
 
@@ -69,13 +71,16 @@ export type FormRule =
   | { type: 'dateRangeMaxDays'; start: string; end: string; maxDays: number; message: string }
   | { type: 'order'; start: string; end: string; message: string }
 
-export type FormLayout = 'elevator_request' | 'hot_work_permit' | 'tools_equipment_entry' | 'workers_access_permit' | 'generic'
+export type FormLayout = 'elevator_request' | 'hot_work_permit' | 'tools_equipment_entry' | 'workers_access_permit' | 'generic' | 'document'
 
 export interface FormSchema {
   schemaVersion: 1
   layout: FormLayout
   page: { size: 'A4' | 'LEGAL'; orientation: 'portrait' | 'landscape' }
+  /** For document forms, extracted from `document` (lib/forms/document.ts). */
   fields: FormField[]
+  /** Document forms (layout `document`): the form written as a document with fields in it. */
+  document?: FormDocument
   rules?: FormRule[]
   /** A control number printed on the form (paper series). */
   serial?: { label: string }

@@ -6,6 +6,9 @@ import type { FormPdfBranding } from '@/components/pdf/forms/FormPdf'
 import { formPdfFileName, renderFormPdfBuffer } from './pdf'
 import { draftSchemaOf, loadTemplate, loadVersion, type SubmissionRow, type TemplateRow } from './server'
 import { FORM_STATUS_LABELS } from './status'
+import { walkDocument } from './document'
+import type { FormSchema } from './schema'
+import { downloadStoredFile } from '@/lib/storage-files'
 
 /** Tenant form PDFs with the property's letterhead and Report Settings logo (D38). Server-only. */
 
@@ -23,6 +26,26 @@ export async function loadFormBranding(service: SupabaseClient, propertyId: stri
   return { branding, logo }
 }
 
+/**
+ * The images of a document form as data URLs, by stored URL (react-pdf embeds them; template images are PNG).
+ * Images that cannot be read are left out.
+ */
+export async function loadDocumentImages(service: SupabaseClient, schema: FormSchema): Promise<Record<string, string>> {
+  if (schema.layout !== 'document' || !schema.document) return {}
+  const sources = new Set<string>()
+  walkDocument(schema.document, (node) => {
+    if (node.type === 'image') sources.add(node.attrs.src)
+  })
+  const entries = await Promise.all(
+    [...sources].map(async (src) => {
+      const file = await downloadStoredFile(service, src)
+      if (!file || !/^image\/(png|jpeg)$/.test(file.contentType)) return null
+      return [src, `data:${file.contentType};base64,${file.buffer.toString('base64')}` as string] as const
+    })
+  )
+  return Object.fromEntries(entries.filter((entry): entry is readonly [string, string] => entry !== null))
+}
+
 /** A submitted (or draft) form as its PDF. */
 export async function renderSubmissionPdf(service: SupabaseClient, submission: SubmissionRow, template?: TemplateRow | null) {
   const [version, loadedTemplate, { data: company }] = await Promise.all([
@@ -31,12 +54,13 @@ export async function renderSubmissionPdf(service: SupabaseClient, submission: S
     service.from('tenant_companies').select('name').eq('id', submission.company_id).maybeSingle(),
   ])
   if (!version || !loadedTemplate) return null
-  const { branding, logo } = await loadFormBranding(service, submission.property_id)
+  const [{ branding, logo }, images] = await Promise.all([loadFormBranding(service, submission.property_id), loadDocumentImages(service, version.schema)])
   const buffer = await renderFormPdfBuffer({
     schema: version.schema,
     values: submission.data,
     branding,
     logo,
+    images,
     meta: {
       title: loadedTemplate.name,
       controlNo: submission.control_no,
@@ -68,12 +92,13 @@ export async function renderBlankTemplatePdf(service: SupabaseClient, template: 
     if (!version) return null
     schema = version.schema
   }
-  const { branding, logo } = await loadFormBranding(service, template.property_id)
+  const [{ branding, logo }, images] = await Promise.all([loadFormBranding(service, template.property_id), loadDocumentImages(service, schema)])
   const buffer = await renderFormPdfBuffer({
     schema,
     values: {},
     branding,
     logo,
+    images,
     blank: true,
     meta: { title: template.name, controlNo: null, companyName: null, submittedAt: null, revision: 0, statusLabel: null, decidedAt: null, decidedBy: null, approved: false },
   })

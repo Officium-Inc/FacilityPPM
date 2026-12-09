@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { ArrowLeft, Ban, CheckCircle2, Download, ExternalLink, Eye, EyeOff, FileText, RotateCcw, UserCheck, XCircle } from 'lucide-react'
 import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import FormRenderer from '@/components/forms/FormRenderer'
+import DocumentForm from '@/components/forms/document/DocumentForm'
 import BusyButton from '@/components/ui/BusyButton'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import type { FormData, FormSchema, FormValue, RequiredDocument } from '@/lib/forms/schema'
@@ -240,7 +241,11 @@ export default function FormSubmissionClient({
 
           <section className="rounded-xl border border-gray-200 bg-white p-5">
             <h3 className="mb-4 text-sm font-semibold text-gray-900">Answers</h3>
-            <FormRenderer schema={schema} values={values} editable="none" idPrefix={`view-${submission.id}`} />
+            {schema.layout === 'document' ? (
+              <DocumentForm schema={schema} values={values} editable="none" idPrefix={`view-${submission.id}`} controlNo={submission.controlNo} />
+            ) : (
+              <FormRenderer schema={schema} values={values} editable="none" idPrefix={`view-${submission.id}`} />
+            )}
           </section>
 
           {documents.length > 0 && (

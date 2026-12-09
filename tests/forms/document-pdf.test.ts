@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest'
+import { parseTemplateSchema } from '@/lib/forms/document'
+import { renderFormPdfBuffer } from '@/lib/forms/pdf'
+import { validateFormData } from '@/lib/forms/schema'
+import { IMAGE_OK, META, SAMPLE_DOCUMENT, SIGNATURE } from './fixtures'
+
+const BRANDING = { corporation: 'Example Condominium Corporation', addressLine: '1 Example Street, Taguig', contactLine: 'Tel. 8123 4567' }
+
+function mediaBox(buffer: Buffer) {
+  const match = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(buffer.toString('latin1'))
+  return match ? [Math.round(Number(match[1])), Math.round(Number(match[2]))] : null
+}
+
+function pageCount(buffer: Buffer) {
+  const match = /\/Count (\d+)/.exec(buffer.toString('latin1'))
+  return match ? Number(match[1]) : null
+}
+
+function schemaOf(page: Record<string, string> = { size: 'A4' }) {
+  const result = parseTemplateSchema({ layout: 'document', page, serial: { label: 'No.' }, document: SAMPLE_DOCUMENT }, { normalizeImage: (src) => (src === IMAGE_OK ? src : null) })
+  if ('error' in result) throw new Error(result.error)
+  return result.schema
+}
+
+const FILLED = {
+  t_company_name: 'Acme Philippines',
+  move_date: '2026-12-20',
+  elevator: 'yes',
+  slot: 'o1',
+  contact: 'Ana Santos',
+  phone: '0917 123 4567',
+  items: [{ c1: 'Sofa', c2: '1' }, { c1: 'Boxes', c2: '12' }],
+  notes: 'Fragile items\nUse the service elevator',
+  rules_ack: true,
+  tenant_sig: SIGNATURE,
+  tenant_sig_name: 'Ana Santos',
+  tenant_sig_date: '2026-12-09',
+}
+
+describe('document form PDFs (D38)', () => {
+  it('renders a filled document form across its page break', async () => {
+    const schema = schemaOf()
+    // Fill → validate → PDF, like a tenant submission
+    const { data, errors } = validateFormData(schema, FILLED, { mode: 'submit', actor: 'tenant' })
+    expect(errors).toEqual({})
+    const buffer = await renderFormPdfBuffer({
+      schema,
+      values: data,
+      branding: BRANDING,
+      logo: null,
+      meta: { ...META, title: 'Move-in Request', controlNo: '0001' },
+      images: { [IMAGE_OK]: SIGNATURE },
+    })
+    expect(buffer.subarray(0, 5).toString()).toBe('%PDF-')
+    expect(mediaBox(buffer)).toEqual([595, 842])
+    expect(pageCount(buffer)).toBeGreaterThanOrEqual(2)
+  }, 30_000)
+
+  it('renders the blank form on Legal landscape without images it could not load', async () => {
+    const buffer = await renderFormPdfBuffer({
+      schema: schemaOf({ size: 'LEGAL', orientation: 'landscape' }),
+      values: {},
+      branding: BRANDING,
+      logo: null,
+      blank: true,
+      meta: { ...META, title: 'Move-in Request' },
+    })
+    expect(buffer.subarray(0, 5).toString()).toBe('%PDF-')
+    expect(mediaBox(buffer)).toEqual([1008, 612])
+    expect(pageCount(buffer)).toBeGreaterThanOrEqual(2)
+  }, 30_000)
+})

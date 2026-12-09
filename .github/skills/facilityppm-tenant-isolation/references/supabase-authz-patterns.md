@@ -175,7 +175,8 @@ data tenants must not see.
   can see, D35), `forms/<property>/<submission>/<file>` (a tenant form's supporting documents: `forms.view` on the
   form, never a tenant draft for staff, and the file must belong to the form or one of its revisions) and
   `form-templates/<property>/<template>/<file>` (a template's reference PDF: staff with `forms.view`, tenants only
-  for templates offered to their company; D38). Prefixed shapes are matched before the `<uuid>/<uuid>/<file>` work
+  for templates offered to their company; its `img-*.png` document images also to tenants whose company has a form of
+  it; D38). Prefixed shapes are matched before the `<uuid>/<uuid>/<file>` work
   order shape.
   `fileOwnerFromPath()` (`lib/storage-urls.ts`) maps each shape to the owning record — extend it for new shapes.
 - The database keeps the public-object URL as an identifier. Browsers get:

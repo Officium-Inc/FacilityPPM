@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { authorize, requireSession, type Session } from '@/lib/authz/guard'
 import { WORK_ORDER_SCOPE_COLUMNS } from '@/lib/authz/records'
-import { fileOwnerFromPath, storedFileUrl, toStorageRef } from '@/lib/storage-urls'
+import { fileOwnerFromPath, isFormTemplateImagePath, storedFileUrl, toStorageRef } from '@/lib/storage-urls'
 import { isVisibleToTenant, loadAnnouncement } from '@/lib/announcements/server'
 import { can } from '@/lib/authz/permissions'
 import { FORM_SUBMISSION_SCOPE_COLUMNS, submissionScopeRecord, type SubmissionScopeFields } from '@/lib/authz/records'
@@ -119,10 +119,24 @@ export async function GET(_request: NextRequest, { params }: Params) {
     const access = await authorize(session, 'forms.view', { propertyId: owner.propertyId })
     if (!access.ok) return notFound()
     const template = await loadTemplate(session.service, owner.propertyId, owner.templateId)
-    if (!template || template.reference_pdf_url !== storedFileUrl(ref)) return notFound()
+    // The reference PDF, or an image of a document form (img-*, D38)
+    const image = isFormTemplateImagePath(ref.path)
+    if (!template || (!image && template.reference_pdf_url !== storedFileUrl(ref))) return notFound()
     const actor = access.actor
-    if (actor.kind === 'member' && actor.portal === 'tenant' && !(actor.companyId && (await isTemplateOfferedTo(session.service, template, actor.companyId)))) {
-      return notFound()
+    if (actor.kind === 'member' && actor.portal === 'tenant') {
+      const companyId = actor.companyId
+      if (!companyId) return notFound()
+      // Tenants see the images of forms offered to them, or of forms their company has (drafts included)
+      const offered = await isTemplateOfferedTo(session.service, template, companyId)
+      if (!offered) {
+        if (!image) return notFound()
+        const { count } = await session.service
+          .from('form_submissions')
+          .select('id', { count: 'exact', head: true })
+          .eq('template_id', template.id)
+          .eq('company_id', companyId)
+        if (!count) return notFound()
+      }
     }
   } else {
     // Once the report is submitted, the photo belongs to its work order.

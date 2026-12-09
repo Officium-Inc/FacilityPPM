@@ -41,7 +41,7 @@ changes to routes, pages or config.
 | Auth | `@supabase/ssr` + `@supabase/supabase-js` |
 | Storage | Supabase Storage, **private** buckets (`receipts`; legacy `evidence`) |
 | Email | nodemailer over Gmail (`lib/email.ts`) — invitations, sign-off and cost approval links, receipts, announcements (BCC batches) |
-| Rich text | Tiptap 3 (`components/rich-text/RichTextEditor.tsx`, loaded only on the announcement editor); stored as JSON, whitelisted by `lib/rich-text/schema.ts`, rendered without HTML |
+| Rich text | Tiptap 3: the announcement editor (`components/rich-text/RichTextEditor.tsx`) and the document form editor (`components/forms/document/DocumentEditor.tsx`), each loaded only on its admin page via next/dynamic; stored as JSON, whitelisted by `lib/rich-text/schema.ts` / `lib/forms/document.ts`, rendered without HTML. Import Tiptap core APIs from `@tiptap/react` (it re-exports `@tiptap/core`, which is not a direct dependency) |
 | Scheduler | Supabase pg_cron + pg_net → `/api/cron/dispatch` every 5 minutes (`supabase/ops/schedule_dispatch.sql`) |
 | PDF | `@react-pdf/renderer` (server-side, uploaded to Supabase Storage) |
 | Tests | Vitest (`tests/**`; the config sets the automatic JSX runtime because tsconfig keeps `jsx: preserve`, so tests can render the PDF layouts) |
@@ -122,7 +122,7 @@ app/
                                   publish, pin, archive, attachments, feed, reads, reaction, comments, moderate),
                                   announcement-settings, forms (submissions: create, save, submit, files, pdf, seen,
                                   decision, assign, cancel; templates: create, settings, publish, reference PDF,
-                                  control-floor, blank/draft PDF),
+                                  control-floor, images (document forms), blank/draft PDF),
                                   fault-reports (on behalf), work-orders (PPM), notifications, me (own profile),
                                   roles, report-settings (+ logo, preview), integrations/monday/*
     org/[orgSlug]/                Org portal API (authorizeOrg): profile, members, invitations
@@ -144,8 +144,11 @@ components/
   announcements/                  AnnouncementCard, CommentThread, ReactionBar, AttachmentList (shared admin/tenant)
   tenant/home/                    Home feed (infinite scroll, read tracking), side cards, auto refresh
   dashboard/                      MonthCalendar (events), PpmCalendar
-  forms/                          FormRenderer (fill in / decide / view), builder/FieldBuilder (custom forms)
-  pdf/forms/                      FormPdf: the four built-in layouts and the generic layout (@react-pdf)
+  forms/                          FormRenderer (fill in / decide / view), builder/FieldBuilder (field-list forms),
+                                  document/: DocumentEditor (Tiptap: page, field palette, / menu, properties), nodes.tsx
+                                  (custom nodes, unique keys, documentEditorExtensions()), DocumentForm (fill in / view)
+  pdf/forms/                      FormPdf: the four built-in layouts, the generic layout and DocumentFormPdf (document
+                                  forms); primitives.tsx: shared styles, letterhead, title row, lines, checkbox, footer
   work-orders/  tenant/  sign-off/  provider/  org/  settings/  pdf/
 lib/
   progress/                       Top bar state (store.ts), click/request filters (links.ts), fetch tracking,
@@ -195,7 +198,8 @@ lib/
   announcements/                  settings.ts, visibility.ts, input.ts, types.ts (client-safe); server.ts
                                   (authorizeAnnouncement, audience), feed.ts (Home feed, comments), dispatch.ts (D35, D36)
   rich-text/                      schema.ts (whitelist parser, plain text), email.ts (escaped email HTML)
-  forms/                          schema.ts (fields, validation, prefill, builder whitelist), builtin.ts (the 4 forms),
+  forms/                          schema.ts (fields, validation, prefill, builder whitelist), document.ts (document forms:
+                                  whitelist, field extraction, starters, parseTemplateSchema()), builtin.ts (the 4 forms),
                                   status.ts (lifecycle), builder.ts, format.ts (client-safe); server.ts
                                   (authorizeSubmission, templates, versions), notify.ts, pdf.ts, pdf-server.ts,
                                   tenant-home.ts (server)
@@ -474,7 +478,8 @@ import { cn } from '@/lib/utils'
   `announcements/<property>/<announcement>/<file>` (announcement images and attachments; staff with
   `announcements.view`, tenants only for announcements they can see; non-image files download under their name),
   `forms/<property>/<submission>/<file>` (supporting documents of a tenant form; `forms.view` on the form, never a
-  tenant draft for staff) and `form-templates/<property>/<template>/<file>` (a template's reference PDF).
+  tenant draft for staff) and `form-templates/<property>/<template>/<file>` (a template's reference PDF, and the images of
+  a document form as `img-*.png`: anyone who can use the template, tenants also for forms their company has).
   **A new path shape must be added to `fileOwnerFromPath()`** or `/api/files` answers 404.
 - Upload routes return file-route URLs; URLs coming back from the browser are converted to the stored form and
   prefix-checked by `sanitizeWorkOrderFileUrls()` / `sanitizeServiceReportPhotoUrls()`.
@@ -671,6 +676,9 @@ and "031" (legacy drop) mean 034 and 035.
 | `Type instantiation is excessively deep` on a supabase query passed to a generic helper | The select string literal makes supabase-js infer the row type | Build the query in its own variable, or type the column list as `string` |
 | A scheduled announcement appeared but nobody was notified | The scheduler is not set up (pg_cron) or `CRON_SECRET` differs | Visibility never waits for the scheduler; run `supabase/ops/schedule_dispatch.sql` and check `net._http_response` |
 | A lookup like `value in LABELS` accepts `constructor` / `__proto__` | `in` walks the prototype chain | Check keys with `Object.prototype.hasOwnProperty.call(map, value)` (`isFormStatus`, `isBuiltinFormKey`) |
+| A react-pdf text with a fixed `width` prints over its neighbour | `flex: 0` on top of a style with `flex: 1` collapses the width to nothing in react-pdf | Use the fixed-width `s.valueFixed` style (no flex) with a `width` (`components/pdf/forms/primitives.tsx`) |
+| A label such as "№" or a "✓" is missing from a PDF | The built-in PDF fonts (Helvetica, Times) only have WinAnsi characters | Use ASCII ("No.") or draw it (the checkbox cross is an SVG) |
+| A document form saves with "The key … is used twice" | Two field nodes share a key (pasted from elsewhere) | The editor renumbers duplicates (`fixFieldKeys`, `UniqueFieldKeys`); keys starting with `t_` are reserved for merge fields |
 | A tenant form was marked "seen" though nobody opened it | Marking on render: link prefetching renders the page | The detail page POSTs `/seen` from the browser after mount (`x-no-progress`); the server ignores the Platform Admin |
 | Staff can see a tenant's unsent form, or its files/history | A policy or query without the draft rule | Lists use `applySubmissionScope()`, records `authorizeSubmission()` / `isStaffVisibleSubmission()`; every form detail policy goes through `private.visible_form_submission_ids()` |
 | An Org Admin's Administrator row was edited from the property and then "restored" wrongly | Org-managed rows changed outside the organization | Property member routes answer 409 for rows with `org_member_id`; change Org Admins on the organization |

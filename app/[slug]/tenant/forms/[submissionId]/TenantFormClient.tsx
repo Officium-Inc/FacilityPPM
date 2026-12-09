@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { AlertTriangle, ArrowLeft, CheckCircle2, Download, Eye, FileText, Info, Paperclip, Send, Trash2, X } from 'lucide-react'
 import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import FormRenderer from '@/components/forms/FormRenderer'
+import DocumentForm from '@/components/forms/document/DocumentForm'
 import BusyButton from '@/components/ui/BusyButton'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import UploadProgress from '@/components/ui/UploadProgress'
@@ -309,7 +310,11 @@ export default function TenantFormClient({ slug, form, schema, initialValues, do
       )}
 
       <section className="rounded-xl border border-gray-200 bg-white p-5">
-        <FormRenderer schema={schema} values={values} onChange={editable ? change : undefined} errors={errors} editable={editable ? 'tenant' : 'none'} idPrefix={`form-${form.id}`} />
+        {schema.layout === 'document' ? (
+          <DocumentForm schema={schema} values={values} onChange={editable ? change : undefined} errors={errors} editable={editable ? 'tenant' : 'none'} idPrefix={`form-${form.id}`} controlNo={form.controlNo} />
+        ) : (
+          <FormRenderer schema={schema} values={values} onChange={editable ? change : undefined} errors={errors} editable={editable ? 'tenant' : 'none'} idPrefix={`form-${form.id}`} />
+        )}
       </section>
 
       {documents.length > 0 && (

@@ -91,6 +91,7 @@ export default function TemplatesClient({ slug, rows }: { slug: string; rows: Te
   const formId = useId()
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
+  const [kind, setKind] = useState<'document' | 'fields'>('document')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const active = rows.filter((row) => !row.archived)
@@ -103,7 +104,7 @@ export default function TemplatesClient({ slug, rows }: { slug: string; rows: Te
     const res = await fetch(`/api/properties/${encodeURIComponent(slug)}/forms/templates`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, kind }),
     })
     const data = await res.json().catch(() => ({}))
     if (!res.ok) {
@@ -158,7 +159,7 @@ export default function TemplatesClient({ slug, rows }: { slug: string; rows: Te
         dismissible={!busy}
         size="sm"
         title="New custom form"
-        description="The form starts as a draft with one field. Add its fields, publish it, then turn it on."
+        description="The form starts as a draft. Write it, publish it, then turn it on."
         footer={
           <>
             <button type="button" className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50" onClick={() => setCreating(false)} disabled={busy}>
@@ -187,6 +188,21 @@ export default function TemplatesClient({ slug, rows }: { slug: string; rows: Te
               className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500"
             />
           </div>
+          <fieldset className="space-y-2">
+            <legend className="mb-1 text-sm font-medium text-gray-700">Start with</legend>
+            {([
+              ['document', 'A document', 'Write it like a Word document — headings, rules, tables — and put fields where the answers go.'],
+              ['fields', 'A list of fields', 'Questions one under the other, printed in a standard layout.'],
+            ] as const).map(([value, title, hint]) => (
+              <label key={value} className={cn('flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm', kind === value ? 'border-green-600 bg-green-50' : 'border-gray-200')}>
+                <input type="radio" name={`${formId}-kind`} className="mt-0.5 text-green-600 focus:ring-green-500" checked={kind === value} onChange={() => setKind(value)} />
+                <span>
+                  <span className="font-medium text-gray-900">{title}</span>
+                  <span className="block text-xs text-gray-500">{hint}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
         </form>
       </Modal>
     </div>

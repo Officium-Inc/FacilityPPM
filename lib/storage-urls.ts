@@ -211,3 +211,20 @@ export function formFilePrefix(propertyId: string, submissionId: string) {
 export function formTemplateFilePrefix(propertyId: string, templateId: string) {
   return `form-templates/${propertyId}/${templateId}/`
 }
+
+/** Images of a document form template are stored as `form-templates/<property>/<template>/img-<…>.png|jpg`. */
+export function isFormTemplateImagePath(path: string) {
+  return /\/img-[\w-]+\.(png|jpg)$/.test(path)
+}
+
+/**
+ * The stored URL of an image in a document form (from either form), or null unless it is one of this template's
+ * own uploaded images (D38).
+ */
+export function formTemplateImageUrl(url: unknown, propertyId: string, templateId: string): string | null {
+  const ref = parseStorageUrl(url)
+  if (!ref || ref.bucket !== 'receipts') return null
+  if (!ref.path.startsWith(formTemplateFilePrefix(propertyId, templateId)) || !isFormTemplateImagePath(ref.path)) return null
+  const owner = fileOwnerFromPath(ref.path)
+  return owner?.kind === 'formTemplate' ? storedFileUrl(ref) : null
+}

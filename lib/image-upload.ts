@@ -56,3 +56,12 @@ export async function samplePhotoJpeg() {
     .jpeg({ quality: 70 })
     .toBuffer()
 }
+
+/** Images of document form templates (D38): PNG, so the browser and the PDF (no WebP) show the same file. */
+export async function toFormImagePng(raw: Buffer, maxPx = 1600) {
+  return sharp(raw)
+    .rotate()
+    .resize(maxPx, maxPx, { fit: 'inside', withoutEnlargement: true })
+    .png({ compressionLevel: 9 })
+    .toBuffer()
+}

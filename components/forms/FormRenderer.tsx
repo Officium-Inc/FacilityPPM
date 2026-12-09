@@ -40,7 +40,7 @@ function Label({ htmlFor, field, required }: { htmlFor?: string; field: FormFiel
   )
 }
 
-function SignatureField({ value, onChange, disabled }: { value: FormValue | undefined; onChange: (value: string | null) => void; disabled: boolean }) {
+export function SignatureField({ value, onChange, disabled }: { value: FormValue | undefined; onChange: (value: string | null) => void; disabled: boolean }) {
   const [redraw, setRedraw] = useState(false)
   const signature = typeof value === 'string' && value ? value : null
   if (signature && !redraw) {
@@ -60,7 +60,7 @@ function SignatureField({ value, onChange, disabled }: { value: FormValue | unde
   return <SignaturePad onSignature={(dataUrl) => onChange(dataUrl)} />
 }
 
-function TableField({
+export function TableField({
   field,
   value,
   onChange,
@@ -149,7 +149,7 @@ function TableField({
   )
 }
 
-function FieldInput({ field, value, onChange, disabled, id, invalid }: { field: FormField; value: FormValue | undefined; onChange: (value: FormValue) => void; disabled: boolean; id: string; invalid: boolean }) {
+export function FieldInput({ field, value, onChange, disabled, id, invalid }: { field: FormField; value: FormValue | undefined; onChange: (value: FormValue) => void; disabled: boolean; id: string; invalid: boolean }) {
   const border = invalid ? 'border-red-400' : 'border-gray-300'
   const text = typeof value === 'string' ? value : typeof value === 'number' ? String(value) : ''
   switch (field.type) {

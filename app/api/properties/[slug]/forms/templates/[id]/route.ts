@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { authorizeForSlug, requireSession } from '@/lib/authz/guard'
 import { logAudit } from '@/lib/audit'
 import { BUILTIN_FORMS, isBuiltinFormKey } from '@/lib/forms/builtin'
-import { parseFormSchema, parseRequiredDocuments } from '@/lib/forms/schema'
-import { isEligibleReviewer, loadTemplate } from '@/lib/forms/server'
+import { parseTemplateSchema } from '@/lib/forms/document'
+import { parseRequiredDocuments } from '@/lib/forms/schema'
+import { isEligibleReviewer, loadTemplate, templateDocumentOptions } from '@/lib/forms/server'
 
 interface Params {
   params: Promise<{ slug: string; id: string }>
@@ -71,7 +72,8 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   }
   if ('draftSchema' in body) {
     if (template.kind !== 'custom') return NextResponse.json({ error: 'The fields of a built-in form cannot change.' }, { status: 400 })
-    const parsed = parseFormSchema(body.draftSchema)
+    // A field list or a document form (D38); document images must be this template's own uploads
+    const parsed = parseTemplateSchema(body.draftSchema, templateDocumentOptions(template))
     if ('error' in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 })
     updates.draft_schema = parsed.schema
   }
