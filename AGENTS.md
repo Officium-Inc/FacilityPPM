@@ -98,9 +98,13 @@ app/
       companies/                  Tenant Companies: list (search, filters) and company profile pages (D34)
       announcements/              Announcements: list, editor ([id]/edit), post with delivery/readership/comments (D35)
       forms/                      Form Submissions: summary cards, filters, one form (PDF preview, decision, reviewer,
-                                  history); forms/templates: built-in and custom templates, field builder, versions (D38)
+                                  history); forms/templates: built-in and custom templates, field builder, versions (D38);
+                                  a document form shows a summary with "Open editor" (the editor is in (editor)/)
       assets/  schedules/  reports/  settings/   (settings/roles: Roles & Permissions; settings/report: Report Settings;
                                   settings/activity: Activity Log, audit.view; settings/announcements: Announcement Settings)
+    (editor)/                     Full-screen workspaces without the sidebar (route group; each page guards itself with
+                                  requirePage): forms/templates/[templateId]/document, the document form editor (D38):
+                                  autosaved draft, page setup, preview (tenant / staff), PDF preview, publish
     tenant/                       Tenant Portal
       layout.tsx                  Tenant context; "not linked to a company" state (D19); first-time company setup
                                   dialog while the company profile is incomplete (D34)
@@ -138,14 +142,16 @@ components/
   ui/                             Modal (shared dialog: sizes sm/md/lg/xl, Esc, focus, scroll lock), ConfirmDialog,
                                   Skeleton (+ Text/Card/StatGrid/Table), Spinner, BusyButton, UploadProgress
   progress/                       TopProgressBar (root layout), useProgressRouter() (useRouter with the top bar)
-  layout/                         Sidebar, Topbar, PageSkeletons (Dashboard/List/Detail/Settings/Form skeletons
+  layout/                         Sidebar, Topbar, PageSkeletons (Dashboard/List/Detail/Settings/Form/Editor skeletons
                                   for loading.tsx)
   rich-text/                      RichTextEditor (Tiptap, admin only, next/dynamic), RichTextView (React renderer)
   announcements/                  AnnouncementCard, CommentThread, ReactionBar, AttachmentList (shared admin/tenant)
   tenant/home/                    Home feed (infinite scroll, read tracking), side cards, auto refresh
   dashboard/                      MonthCalendar (events), PpmCalendar
   forms/                          FormRenderer (fill in / decide / view), builder/FieldBuilder (field-list forms),
-                                  document/: DocumentEditor (Tiptap: page, field palette, / menu, properties), nodes.tsx
+                                  document/: DocumentEditor (Tiptap, full-screen: field outline, the page at paper size
+                                  with zoom, Fields / Blocks / Properties panel, drag and drop, / menu), PaperPage (paper
+                                  sizes, letterhead; no Tiptap), nodes.tsx
                                   (custom nodes, unique keys, documentEditorExtensions()), DocumentForm (fill in / view)
   pdf/forms/                      FormPdf: the four built-in layouts, the generic layout and DocumentFormPdf (document
                                   forms); primitives.tsx: shared styles, letterhead, title row, lines, checkbox, footer
@@ -351,6 +357,7 @@ by the Platform Admin and org portal routes, which authorize first.
 /org/[orgSlug]/*               Org portal (Org Admins)
 /org/[orgSlug]/suspended       Public notice for a suspended or expired organization
 /[slug]/*                      Admin Portal (staff; Platform Admin read-only support view)
+/[slug]/forms/templates/[id]/document   Document form editor (full screen, forms.manage)
 /[slug]/tenant/*               Tenant Portal
 /[slug]/login                  Redirects to /login
 /[slug]/suspended              Public suspended notice
@@ -679,6 +686,7 @@ and "031" (legacy drop) mean 034 and 035.
 | A react-pdf text with a fixed `width` prints over its neighbour | `flex: 0` on top of a style with `flex: 1` collapses the width to nothing in react-pdf | Use the fixed-width `s.valueFixed` style (no flex) with a `width` (`components/pdf/forms/primitives.tsx`) |
 | A label such as "№" or a "✓" is missing from a PDF | The built-in PDF fonts (Helvetica, Times) only have WinAnsi characters | Use ASCII ("No.") or draw it (the checkbox cross is an SVG) |
 | A document form saves with "The key … is used twice" | Two field nodes share a key (pasted from elsewhere) | The editor renumbers duplicates (`fixFieldKeys`, `UniqueFieldKeys`); keys starting with `t_` are reserved for merge fields |
+| The Activity Log fills with "form template updated" while someone writes a document form | The editor autosaves the draft (PATCH) about a second after each change | Draft-only changes are logged at most once per 30 minutes per person and template; publishing is always logged |
 | A tenant form was marked "seen" though nobody opened it | Marking on render: link prefetching renders the page | The detail page POSTs `/seen` from the browser after mount (`x-no-progress`); the server ignores the Platform Admin |
 | Staff can see a tenant's unsent form, or its files/history | A policy or query without the draft rule | Lists use `applySubmissionScope()`, records `authorizeSubmission()` / `isStaffVisibleSubmission()`; every form detail policy goes through `private.visible_form_submission_ids()` |
 | An Org Admin's Administrator row was edited from the property and then "restored" wrongly | Org-managed rows changed outside the organization | Property member routes answer 409 for rows with `org_member_id`; change Org Admins on the organization |

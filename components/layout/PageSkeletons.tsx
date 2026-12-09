@@ -131,6 +131,40 @@ export function BlankPageSkeleton({ label = 'Loading…' }: { label?: string }) 
   )
 }
 
+/** A full-screen editor (document forms): top bar, outline, the page, and the side panel. */
+export function EditorSkeleton({ label = 'Loading the editor…' }: { label?: string }) {
+  return (
+    <div role="status" aria-live="polite" aria-busy="true" className="flex h-dvh flex-col bg-gray-100">
+      <span className="sr-only">{label}</span>
+      <div className="flex h-14 shrink-0 items-center gap-3 border-b border-gray-200 bg-white px-4" aria-hidden="true">
+        <Skeleton className="h-6 w-20" />
+        <Skeleton className="h-5 w-48" />
+        <div className="flex-1" />
+        <Skeleton className="h-8 w-40 rounded-lg" />
+        <div className="flex-1" />
+        <Skeleton className="h-9 w-24 rounded-lg" />
+      </div>
+      <div className="flex min-h-0 flex-1" aria-hidden="true">
+        <div className="hidden w-64 shrink-0 space-y-3 border-r border-gray-200 bg-white p-4 xl:block">
+          <SkeletonText lines={6} />
+        </div>
+        <div className="flex flex-1 justify-center overflow-hidden px-8 py-8">
+          <div className="w-full max-w-3xl space-y-4 rounded-sm bg-white p-14 shadow-md">
+            <Skeleton className="mx-auto h-6 w-64" />
+            <Skeleton className="mx-auto h-3 w-80 max-w-full" />
+            <SkeletonText lines={8} className="pt-8" />
+          </div>
+        </div>
+        <div className="hidden w-80 shrink-0 space-y-2 border-l border-gray-200 bg-white p-4 md:block">
+          {Array.from({ length: 8 }, (_, index) => (
+            <Skeleton key={index} className="h-9 w-full rounded-lg" />
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 /** The Tenant Portal Home: feed cards in the middle, overview cards on the right. */
 export function FeedSkeleton({ label = 'Loading home…' }: { label?: string }) {
   return (

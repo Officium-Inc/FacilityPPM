@@ -1,15 +1,13 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import dynamic from 'next/dynamic'
-import type { JSONContent } from '@tiptap/react'
 import Link from 'next/link'
-import { AlertTriangle, Archive, ArchiveRestore, ArrowLeft, Eye, FileText, FileType2, Lock, Plus, Power, Rocket, Trash2, Upload } from 'lucide-react'
+import { AlertTriangle, Archive, ArchiveRestore, ArrowLeft, Eye, FileText, FileType2, Lock, PencilRuler, Plus, Power, Rocket, Trash2, Upload } from 'lucide-react'
 import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import FieldBuilder from '@/components/forms/builder/FieldBuilder'
 import FormRenderer from '@/components/forms/FormRenderer'
-import DocumentForm from '@/components/forms/document/DocumentForm'
-import { documentFromFields, parseTemplateSchema, type FormDocument } from '@/lib/forms/document'
+import { PAPER_LABELS } from '@/components/forms/document/PaperPage'
+import { documentFromFields } from '@/lib/forms/document'
 import BusyButton from '@/components/ui/BusyButton'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import UploadProgress from '@/components/ui/UploadProgress'
@@ -71,12 +69,6 @@ interface Props {
 
 type DocumentRow = Omit<RequiredDocument, 'key'> & { key: string; uid: string }
 
-/** The document editor (Tiptap) loads only here, in the browser. */
-const DocumentEditor = dynamic(() => import('@/components/forms/document/DocumentEditor'), {
-  ssr: false,
-  loading: () => <div className="h-96 animate-pulse rounded-xl bg-gray-100" aria-label="Loading the editor" />,
-})
-
 const INPUT = 'w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-green-500'
 const LABEL = 'mb-1 block text-sm font-medium text-gray-700'
 const CARD = 'rounded-xl border border-gray-200 bg-white p-5'
@@ -108,10 +100,9 @@ export default function TemplateEditorClient({ slug, template, draft, builtinFie
 
   const [required, setRequired] = useState<Record<string, boolean>>(() => Object.fromEntries(builtinFields.map((field) => [field.key, field.required])))
   const [fields, setFields] = useState<BuilderField[]>(() => toBuilderFields(customSchema?.fields ?? []))
-  // Document forms (D38): the form written as a document; field-list forms can be converted
-  const [mode, setMode] = useState<'fields' | 'document'>(customSchema?.layout === 'document' ? 'document' : 'fields')
-  const [docJson, setDocJson] = useState<JSONContent | null>(customSchema?.layout === 'document' && customSchema.document ? (customSchema.document as unknown as JSONContent) : null)
-  const [editorKey, setEditorKey] = useState(0)
+  // Document forms (D38) are written on their own editor page; field-list forms can be converted
+  const mode: 'fields' | 'document' = customSchema?.layout === 'document' ? 'document' : 'fields'
+  const editorHref = `/${slug}/forms/templates/${template.id}/document`
   const [page, setPage] = useState<BuilderPage>(() => toBuilderPage(customSchema))
   const [documents, setDocuments] = useState<DocumentRow[]>(() => initialDocuments.map(withUid))
   const [draftDirty, setDraftDirty] = useState(false)
@@ -121,11 +112,7 @@ export default function TemplateEditorClient({ slug, template, draft, builtinFie
   const [confirm, setConfirm] = useState<null | 'archive' | 'publish' | 'reference' | 'convert'>(null)
 
   const previewFormSchema = useMemo(() => (template.kind === 'custom' && preview && mode === 'fields' ? previewSchema(fields, page) : null), [template.kind, preview, mode, fields, page])
-  // The document as the tenant will see it (images keep their file-route URLs in the preview)
-  const previewDocument = useMemo(() => {
-    if (template.kind !== 'custom' || !preview || mode !== 'document' || !docJson) return null
-    return parseTemplateSchema({ layout: 'document', page, document: docJson }, { normalizeImage: (src) => src })
-  }, [template.kind, preview, mode, docJson, page])
+  const documentFields = mode === 'document' ? (customSchema?.fields ?? []).filter((field) => field.type !== 'section') : []
   const sample = formatControlNo(Number(nextControl) || template.nextControl, { prefix: settings.controlPrefix, digits: settings.controlDigits })
 
   async function send(key: string, method: string, path: string, body: unknown, success: string) {
@@ -155,41 +142,27 @@ export default function TemplateEditorClient({ slug, template, draft, builtinFie
 
   async function saveDraft() {
     const body: Record<string, unknown> = { draftDocuments: documents.map(({ uid: _uid, ...document }) => document) }
+    // A document form's text and fields are saved by its editor page
     if (template.kind === 'custom') {
-      body.draftSchema =
-        mode === 'document'
-          ? { layout: 'document', page: { size: page.size, orientation: page.orientation }, ...(page.serial.trim() ? { serial: { label: page.serial.trim() } } : {}), document: docJson }
-          : toSchemaInput(fields, page)
+      if (mode === 'fields') body.draftSchema = toSchemaInput(fields, page)
     }
     else body.draftOverrides = { required: Object.fromEntries(builtinFields.filter((field) => !field.locked).map((field) => [field.key, required[field.key]])) }
     const result = await send('draft', 'PATCH', '', body, 'Draft saved. Publish it to use the changes.')
     if (result) setDraftDirty(false)
   }
 
-  async function uploadDocumentImage(file: File): Promise<string | null> {
-    const form = new window.FormData()
-    form.append('file', file)
-    setUpload(0)
-    try {
-      const res = await uploadWithProgress<{ url?: string; error?: string }>(`${api}/images`, form, { onProgress: setUpload })
-      if (!res.ok || !res.data?.url) throw new Error(res.data?.error ?? 'The image could not be uploaded.')
-      return res.data.url
-    } catch (err) {
-      setMessage({ type: 'error', text: err instanceof Error ? err.message : 'The image could not be uploaded.' })
-      return null
-    } finally {
-      setUpload(null)
+  /**
+   * Field list → document, keeping every key (answers already given still fit). Saved as the draft (with the
+   * supporting documents), then the editor opens. The published version is unchanged until the next publish.
+   */
+  async function convertToDocument() {
+    const document = documentFromFields(previewSchema(fields, page))
+    const draftSchema = { layout: 'document', page: { size: page.size, orientation: page.orientation }, ...(page.serial.trim() ? { serial: { label: page.serial.trim() } } : {}), document }
+    const result = await send('convert', 'PATCH', '', { draftSchema, draftDocuments: documents.map(({ uid: _uid, ...row }) => row) }, 'Converted. Opening the editor…')
+    if (result) {
+      setDraftDirty(false)
+      router.push(editorHref)
     }
-  }
-
-  /** Field list → document, keeping every key (answers already given still fit). Saved with the draft. */
-  function convertToDocument() {
-    const document: FormDocument = documentFromFields(previewSchema(fields, page))
-    setDocJson(document as unknown as JSONContent)
-    setMode('document')
-    setPreview(false)
-    setEditorKey((key) => key + 1)
-    setDraftDirty(true)
   }
 
   async function uploadReference(file: File) {
@@ -398,15 +371,13 @@ export default function TemplateEditorClient({ slug, template, draft, builtinFie
                       : 'The form prints in a standard layout with the property letterhead.'}
                 </p>
               </div>
-              {template.kind === 'custom' && (
+              {template.kind === 'custom' && mode === 'fields' && (
                 <div className="flex flex-wrap gap-2">
-                  {mode === 'fields' && (
-                    <button type="button" className={SECONDARY} onClick={() => setConfirm('convert')}>
-                      <FileType2 className="h-4 w-4" /> Convert to a document
-                    </button>
-                  )}
+                  <button type="button" className={SECONDARY} onClick={() => setConfirm('convert')}>
+                    <FileType2 className="h-4 w-4" /> Convert to a document
+                  </button>
                   <button type="button" className={SECONDARY} onClick={() => setPreview((value) => !value)} aria-pressed={preview}>
-                    <Eye className="h-4 w-4" /> {preview ? (mode === 'document' ? 'Edit document' : 'Edit fields') : 'Preview'}
+                    <Eye className="h-4 w-4" /> {preview ? 'Edit fields' : 'Preview'}
                   </button>
                 </div>
               )}
@@ -436,46 +407,35 @@ export default function TemplateEditorClient({ slug, template, draft, builtinFie
                 ))}
               </ul>
             ) : mode === 'document' ? (
-              <div className="space-y-3">
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <label className="text-xs font-medium text-gray-600">
-                    Paper
-                    <select className={cn(INPUT, 'mt-1')} value={page.size} onChange={(event) => changeDraft(setPage)({ ...page, size: event.target.value as BuilderPage['size'] })}>
-                      <option value="A4">A4</option>
-                      <option value="LEGAL">Legal (8.5 × 14 in)</option>
-                    </select>
-                  </label>
-                  <label className="text-xs font-medium text-gray-600">
-                    Orientation
-                    <select className={cn(INPUT, 'mt-1')} value={page.orientation} onChange={(event) => changeDraft(setPage)({ ...page, orientation: event.target.value as BuilderPage['orientation'] })}>
-                      <option value="portrait">Portrait</option>
-                      <option value="landscape">Landscape</option>
-                    </select>
-                  </label>
-                  <label className="text-xs font-medium text-gray-600">
-                    Control number at the top right
-                    <input className={cn(INPUT, 'mt-1')} maxLength={20} placeholder="e.g. No. (empty: none)" value={page.serial} onChange={(event) => changeDraft(setPage)({ ...page, serial: event.target.value })} />
-                  </label>
+              <div className="flex flex-col gap-4 rounded-lg border border-gray-200 bg-gray-50 p-4 sm:flex-row sm:items-center">
+                {/* A miniature page */}
+                <div className="hidden h-24 w-[4.25rem] shrink-0 flex-col gap-1.5 rounded-sm bg-white p-2 shadow ring-1 ring-gray-200 sm:flex" aria-hidden="true">
+                  <span className="mx-auto h-1.5 w-9 rounded bg-gray-300" />
+                  <span className="h-1 w-full rounded bg-gray-200" />
+                  <span className="h-1 w-10 rounded bg-gray-200" />
+                  <span className="h-1.5 w-full rounded bg-green-200" />
+                  <span className="h-1 w-full rounded bg-gray-200" />
+                  <span className="h-1.5 w-8 rounded bg-green-200" />
                 </div>
-                {preview ? (
-                  <div className="rounded-lg border border-dashed border-gray-300 bg-white p-6">
-                    {previewDocument && 'schema' in previewDocument ? (
-                      <DocumentForm
-                        schema={previewDocument.schema}
-                        values={previewValues}
-                        onChange={(key: string, value: FormValue) => setPreviewValues((current) => ({ ...current, [key]: value }))}
-                        editable="tenant"
-                        idPrefix="preview"
-                        controlNo="0001"
-                      />
-                    ) : (
-                      <p className="text-sm text-red-600">{previewDocument && 'error' in previewDocument ? previewDocument.error : 'Nothing to preview yet.'}</p>
-                    )}
-                  </div>
-                ) : (
-                  <DocumentEditor key={editorKey} value={docJson ?? { type: 'doc', content: [] }} onChange={changeDraft(setDocJson)} onUploadImage={uploadDocumentImage} disabled={busy !== null} />
-                )}
-                {upload !== null && <UploadProgress fraction={upload} label="Uploading image" className="max-w-xs" />}
+                <div className="min-w-0 flex-1 text-sm">
+                  <p className="font-medium text-gray-900">
+                    {documentFields.length} field{documentFields.length === 1 ? '' : 's'}
+                    <span className="font-normal text-gray-500"> · {documentFields.filter((field) => field.required).length} required</span>
+                  </p>
+                  <p className="text-gray-500">
+                    {PAPER_LABELS[page.size]}, {page.orientation}
+                    {page.serial.trim() ? ` · "${page.serial.trim()}" control number at the top right` : ''}
+                  </p>
+                  <p className="mt-1 text-xs text-gray-500">Changes in the editor are saved as a draft as you type; publish them from the editor or here.</p>
+                </div>
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  <a href={`${api}/blank?draft=1`} target="_blank" rel="noopener noreferrer" className={SECONDARY}>
+                    <Eye className="h-4 w-4" /> Preview PDF
+                  </a>
+                  <Link href={editorHref} className={PRIMARY}>
+                    <PencilRuler className="h-4 w-4" /> Open editor
+                  </Link>
+                </div>
               </div>
             ) : preview && previewFormSchema ? (
               <div className="rounded-lg border border-dashed border-gray-300 p-4">
@@ -634,7 +594,7 @@ export default function TemplateEditorClient({ slug, template, draft, builtinFie
         title={confirm === 'publish' ? 'Publish a new version' : confirm === 'archive' ? 'Archive form' : confirm === 'convert' ? 'Convert to a document' : 'Remove reference PDF'}
         message={
           confirm === 'convert'
-            ? 'Turn this form into a document you can write around its fields? Every field keeps its key, so answers given before still fit. Nothing changes until you save the draft and publish it.'
+            ? 'Turn this form into a document you can write around its fields? Every field keeps its key, so answers given before still fit. The draft becomes a document and the editor opens; forms keep the published version until you publish again.'
             : confirm === 'publish'
             ? `Publish version ${(versions[0]?.version ?? 0) + 1}? New forms use it right away; forms already started keep their version.`
             : confirm === 'archive'
@@ -645,7 +605,7 @@ export default function TemplateEditorClient({ slug, template, draft, builtinFie
         danger={confirm !== 'publish' && confirm !== 'convert'}
         busy={busy !== null}
         onConfirm={async () => {
-          if (confirm === 'convert') convertToDocument()
+          if (confirm === 'convert') await convertToDocument()
           else if (confirm === 'publish') await send('publish', 'POST', '/publish', {}, 'Published. New forms use this version.')
           else if (confirm === 'archive') await send('archive', 'PATCH', '', { archived: true }, 'The form was archived.')
           else await send('reference', 'DELETE', '/reference', undefined, 'Reference PDF removed.')

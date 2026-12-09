@@ -112,7 +112,8 @@ export default function TemplatesClient({ slug, rows }: { slug: string; rows: Te
       setError(data.error ?? 'The form could not be created.')
       return
     }
-    router.push(`/${slug}/forms/templates/${data.template.id}`)
+    // A document form opens straight in its editor; a field list on its template page
+    router.push(`/${slug}/forms/templates/${data.template.id}${kind === 'document' ? '/document' : ''}`)
   }
 
   return (

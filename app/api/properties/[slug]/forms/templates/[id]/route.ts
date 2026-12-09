@@ -11,6 +11,8 @@ interface Params {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const DRAFT_KEYS = new Set(['draftSchema', 'draftOverrides', 'draftDocuments'])
+const DRAFT_AUDIT_WINDOW_MS = 30 * 60 * 1000
 
 /**
  * Changes a form template's settings (forms.manage, D38): name, description, instructions, enabled, who can start
@@ -123,6 +125,23 @@ export async function PATCH(request: NextRequest, { params }: Params) {
         .insert(companyIds.map((companyId) => ({ template_id: id, property_id: propertyId, company_id: companyId })))
       if (audienceError) return NextResponse.json({ error: audienceError.message }, { status: 500 })
     }
+  }
+
+  // The document editor saves the draft as you type: draft-only changes are logged once per 30 minutes per person
+  // (publishing is always logged)
+  const draftOnly = Object.keys(body).every((key) => DRAFT_KEYS.has(key))
+  if (draftOnly) {
+    const { data: recent } = await service
+      .from('audit_log')
+      .select('id')
+      .eq('property_id', propertyId)
+      .eq('user_id', session.user.id)
+      .eq('action', 'form_template.updated')
+      .eq('entity_id', id)
+      .gte('created_at', new Date(Date.now() - DRAFT_AUDIT_WINDOW_MS).toISOString())
+      .limit(1)
+      .maybeSingle()
+    if (recent) return NextResponse.json({ success: true })
   }
 
   await logAudit(service, {

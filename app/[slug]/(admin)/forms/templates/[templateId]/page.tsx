@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation'
 import { requirePage } from '@/lib/authz/guard'
 import { BUILTIN_FORMS, isBuiltinFormKey } from '@/lib/forms/builtin'
-import { mapDocumentImages, parseTemplateSchema } from '@/lib/forms/document'
+import { parseTemplateSchema } from '@/lib/forms/document'
 import { parseRequiredDocuments, type FormSchema } from '@/lib/forms/schema'
 import { draftState, loadReviewers, loadTemplate, templateDocumentOptions, type VersionRow } from '@/lib/forms/server'
 import { fileRouteUrl } from '@/lib/storage-urls'
@@ -57,9 +57,10 @@ export default async function FormTemplatePage({ params }: Props) {
   if (template.kind === 'custom') {
     const parsed = parseTemplateSchema(template.draft_schema, templateDocumentOptions(template))
     customSchema = 'schema' in parsed ? parsed.schema : current?.schema ?? null
-    // Document forms: the editor shows images through the authenticated file route
-    if (customSchema?.layout === 'document' && customSchema.document) {
-      customSchema = { ...customSchema, document: mapDocumentImages(customSchema.document, (src) => fileRouteUrl(src)) }
+    // Document forms are edited on their own page (…/document); this page shows only their fields and paper
+    if (customSchema?.layout === 'document') {
+      const { document: _document, ...summary } = customSchema
+      customSchema = summary
     }
   }
   const documents = parseRequiredDocuments(template.draft_documents)
