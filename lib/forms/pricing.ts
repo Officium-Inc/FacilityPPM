@@ -1,11 +1,39 @@
 /**
- * Pricing tables of document forms (D38), like PandaDoc's: items with a unit price and a quantity set in the
- * template by staff, an optional discount per item, a tax line (e.g. VAT 12%) and the totals. The person filling in
- * changes only what the template allows: the quantity of items marked so (within their limits) and whether optional
- * items are included. Prices, names and the other quantities always come from the template version the form is
- * pinned to, never from what the browser sends. Amounts are counted in centavos (integers) and shown in pesos.
- * Pure and client-safe (no imports from the other form modules, which import this one).
+ * Pricing tables of document forms (D38), like PandaDoc's: a table of the document whose columns have a type (item,
+ * description, unit price, quantity, discount, amount, or plain text) and whose rows are items, with a tax line and
+ * the totals under it. Staff write the items and prices in the table; the person filling in changes only what the
+ * template allows: the quantity of items marked so (within their limits) and whether optional items are included.
+ * Prices, names and the other quantities always come from the template version the form is pinned to, never from
+ * what the browser sends. Amounts are counted in centavos (integers) and shown in pesos. Pure and client-safe (no
+ * imports from the other form modules, which import this one).
  */
+
+/** What a column of a pricing table holds (set on the cell of its first row); other columns are plain text. */
+export const PRICING_ROLES = ['item', 'description', 'price', 'qty', 'discount', 'amount'] as const
+export type PricingRole = (typeof PRICING_ROLES)[number]
+export const PRICING_ROLE_LABELS: Record<PricingRole | 'text', string> = {
+  item: 'Item',
+  description: 'Description',
+  price: 'Unit price',
+  qty: 'Quantity',
+  discount: 'Discount %',
+  amount: 'Amount (counted)',
+  text: 'Text',
+}
+
+export function isPricingRole(value: unknown): value is PricingRole {
+  return typeof value === 'string' && (PRICING_ROLES as readonly string[]).includes(value)
+}
+
+/** A row's id (answers name the item by it) and what the person filling in may do with it. */
+export interface PricingRowOptions {
+  id: string
+  optional?: true
+  selected?: true
+  editableQty?: true
+  minQty?: number
+  maxQty?: number
+}
 
 export interface PricingItem {
   /** `i1`, `i2` …: answers name the item by it, so it never changes once published. */
@@ -89,9 +117,57 @@ export function qtyLimits(item: Pick<PricingItem, 'minQty' | 'maxQty'>) {
   return { min: item.minQty ?? 0, max: item.maxQty ?? PRICING_LIMITS.qty }
 }
 
+/** A row's options, cleaned: flags only when set, quantity limits within range (swapped when reversed). */
+export function parseRowOptions(raw: unknown, id: string): PricingRowOptions {
+  const entry = isObject(raw) ? raw : {}
+  const options: PricingRowOptions = { id }
+  if (entry.optional === true) {
+    options.optional = true
+    if (entry.selected === true) options.selected = true
+  }
+  if (entry.editableQty === true) {
+    options.editableQty = true
+    let min = amount(entry.minQty, 0, PRICING_LIMITS.qty)
+    let max = amount(entry.maxQty, 0, PRICING_LIMITS.qty)
+    if (min !== undefined && max !== undefined && min > max) [min, max] = [max, min]
+    if (min !== undefined && min > 0) options.minQty = min
+    if (max !== undefined) options.maxQty = max
+  }
+  return options
+}
+
+/** One item, cleaned (defaults left out; the starting quantity held within the item's limits). */
+function cleanItem(entry: Record<string, unknown>, id: string, discountColumn: boolean): PricingItem {
+  const { id: _id, ...rules } = parseRowOptions(entry, id)
+  const item: PricingItem = {
+    id,
+    name: text(entry.name, PRICING_LIMITS.name) || 'Item',
+    price: amount(entry.price, 0, PRICING_LIMITS.price) ?? 0,
+    qty: amount(entry.qty, 0, PRICING_LIMITS.qty) ?? 1,
+  }
+  const description = text(entry.description, PRICING_LIMITS.description)
+  if (description) item.description = description
+  const discount = discountColumn ? amount(entry.discount, 0, 100) : undefined
+  if (discount) item.discount = discount
+  Object.assign(item, rules)
+  if (item.editableQty) {
+    // The starting quantity is one the person filling in could choose
+    const limits = qtyLimits(item)
+    item.qty = Math.min(limits.max, Math.max(limits.min, item.qty))
+  }
+  return item
+}
+
+/** The tax line, cleaned (null: none). */
+export function parseTax(raw: unknown): PricingTax | null {
+  if (!isObject(raw)) return null
+  const rate = amount(raw.rate, 0, 100)
+  return { label: text(raw.label, PRICING_LIMITS.taxLabel) || DEFAULT_TAX.label, rate: rate ?? DEFAULT_TAX.rate }
+}
+
 /**
- * The whitelist of a pricing table's settings (the template editor's input): items (names, prices, quantities,
- * discounts, optional and quantity rules), the discount column and the tax line. Defaults are left out.
+ * The whitelist of a list of pricing items (a pricing field's items): names, prices, quantities, discounts, optional
+ * and quantity rules, the discount column and the tax line. Defaults are left out.
  */
 export function parsePricing(attrs: Record<string, unknown>): { options: PricingOptions } | { error: string } {
   const discountColumn = attrs.discount === true
@@ -103,41 +179,70 @@ export function parsePricing(attrs: Record<string, unknown>): { options: Pricing
     let id = typeof entry.id === 'string' && ITEM_ID_PATTERN.test(entry.id) && !ids.has(entry.id) ? entry.id : ''
     if (!id) id = nextItemId([...ids, ...raw.map((other) => String(other.id))])
     ids.add(id)
-    const item: PricingItem = {
-      id,
-      name: text(entry.name, PRICING_LIMITS.name) || 'Item',
-      price: amount(entry.price, 0, PRICING_LIMITS.price) ?? 0,
-      qty: amount(entry.qty, 0, PRICING_LIMITS.qty) ?? 1,
-    }
-    const description = text(entry.description, PRICING_LIMITS.description)
-    if (description) item.description = description
-    const discount = discountColumn ? amount(entry.discount, 0, 100) : undefined
-    if (discount) item.discount = discount
-    if (entry.optional === true) {
-      item.optional = true
-      if (entry.selected === true) item.selected = true
-    }
-    if (entry.editableQty === true) {
-      item.editableQty = true
-      let min = amount(entry.minQty, 0, PRICING_LIMITS.qty)
-      let max = amount(entry.maxQty, 0, PRICING_LIMITS.qty)
-      if (min !== undefined && max !== undefined && min > max) [min, max] = [max, min]
-      if (min !== undefined && min > 0) item.minQty = min
-      if (max !== undefined) item.maxQty = max
-      // The starting quantity is one the person filling in could choose
-      const limits = qtyLimits(item)
-      item.qty = Math.min(limits.max, Math.max(limits.min, item.qty))
-    }
-    items.push(item)
+    items.push(cleanItem(entry, id, discountColumn))
   }
   if (items.length === 0) return { error: 'Add at least one item.' }
   const options: PricingOptions = { items }
   if (discountColumn) options.discount = true
-  if (isObject(attrs.tax)) {
-    const rate = amount(attrs.tax.rate, 0, 100)
-    options.tax = { label: text(attrs.tax.label, PRICING_LIMITS.taxLabel) || DEFAULT_TAX.label, rate: rate ?? DEFAULT_TAX.rate }
-  }
+  const tax = parseTax(attrs.tax)
+  if (tax) options.tax = tax
   return { options }
+}
+
+/**
+ * A price, quantity or percent as typed in a cell (`₱1,500.00`, `PHP 1500`, `2`, `10%`), or undefined when the cell
+ * holds anything else (a row without a price is a heading or a note, not an item).
+ */
+export function parseAmountText(value: string) {
+  const cleaned = value.replace(/₱|php|%|,|\s/gi, '')
+  if (!/^\d+(\.\d+)?$/.test(cleaned)) return undefined
+  return Number(cleaned)
+}
+
+/** The texts of a row of a pricing table, by column type. */
+export interface PricingRowText {
+  options: PricingRowOptions
+  name: string
+  description: string
+  price: string
+  qty: string
+  discount: string
+}
+
+/** The item of a row: null when its price cell holds no price (a heading, a note or a section row). */
+export function pricingItemOf(row: PricingRowText, discountColumn: boolean): PricingItem | null {
+  const price = parseAmountText(row.price)
+  if (price === undefined) return null
+  return cleanItem(
+    {
+      ...row.options,
+      name: row.name.split('\n')[0] ?? '',
+      description: row.description,
+      price,
+      qty: parseAmountText(row.qty) ?? 1,
+      discount: parseAmountText(row.discount),
+    },
+    row.options.id,
+    discountColumn
+  )
+}
+
+/** The answer rows with one item changed (a quantity typed, or ticked), the others as they are or start. */
+export function withPricingAnswer(options: PricingOptions, value: unknown, id: string, patch: Partial<Record<'qty' | 'include', string>>): Array<Record<string, string>> {
+  const typed = answersOf(value)
+  return pricingTotals(options, value).lines.map((line) => {
+    const qty = typed.get(line.item.id)?.qty
+    const row = { item: line.item.id, qty: typeof qty === 'string' ? qty : formatQty(line.qty), include: line.included ? 'yes' : 'no' }
+    return line.item.id === id ? { ...row, ...patch } : row
+  })
+}
+
+/** What was typed for an item's quantity (kept as typed while editing), or its counted quantity. */
+export function typedQty(options: PricingOptions, value: unknown, id: string) {
+  const qty = answersOf(value).get(id)?.qty
+  if (typeof qty === 'string') return qty
+  const line = pricingTotals(options, value).lines.find((entry) => entry.item.id === id)
+  return line ? formatQty(line.qty) : ''
 }
 
 /** The answer rows by item id (anything malformed is ignored). */

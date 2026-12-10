@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import SignaturePad from '@/components/sign-off/SignaturePad'
 import { formatFormValue } from '@/lib/forms/format'
-import { formatCentavos, formatQty, pricingTotals, qtyLimits } from '@/lib/forms/pricing'
+import { formatCentavos, formatQty, pricingTotals, qtyLimits, typedQty, withPricingAnswer } from '@/lib/forms/pricing'
 import { isRequired, type FormData, type FormField, type FormSchema, type FormValue } from '@/lib/forms/schema'
 import { cn } from '@/lib/utils'
 
@@ -169,11 +169,7 @@ export function PricingField({
   idPrefix: string
 }) {
   const totals = pricingTotals(field, value)
-  // What was typed (kept as typed while editing), by item
-  const typed = new Map<string, Record<string, string>>()
-  if (Array.isArray(value)) for (const row of value) if (row && typeof row === 'object' && typeof row.item === 'string') typed.set(row.item, row)
-  const rows = totals.lines.map((line) => ({ item: line.item.id, qty: typed.get(line.item.id)?.qty ?? formatQty(line.qty), include: line.included ? 'yes' : 'no' }))
-  const set = (id: string, patch: Partial<Record<'qty' | 'include', string>>) => onChange(rows.map((row) => (row.item === id ? { ...row, ...patch } : row)))
+  const set = (id: string, patch: Partial<Record<'qty' | 'include', string>>) => onChange(withPricingAnswer(field, value, id, patch))
   const optional = field.items.some((item) => item.optional)
   const columns = 4 + (optional ? 1 : 0) + (field.discount ? 1 : 0)
   const summary: Array<[string, number, boolean?]> = [
@@ -231,7 +227,7 @@ export function PricingField({
                       type="number"
                       id={id}
                       className={cn(INPUT, 'border-gray-200 px-2 py-1 text-right')}
-                      value={rows.find((row) => row.item === item.id)?.qty ?? ''}
+                      value={typedQty(field, value, item.id)}
                       min={limits.min}
                       max={limits.max}
                       step="any"

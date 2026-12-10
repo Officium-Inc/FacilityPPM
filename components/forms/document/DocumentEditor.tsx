@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EditorContent, useEditor, useEditorState, type Editor, type JSONContent } from '@tiptap/react'
 import { NodeSelection, Selection } from '@tiptap/pm/state'
+import { TableMap, isInTable, selectedRect } from '@tiptap/pm/tables'
 import {
   Bold,
   Braces,
@@ -36,9 +37,23 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import { PREFILL_LABELS, type BuilderPage } from '@/lib/forms/builder'
-import { FLOATING_LABELS, INLINE_FIELD_KINDS, INLINE_FIELD_LABELS, SIGNATURE_KEY_MAX, documentKeys, nextDocumentKey, signatureKeys, type FloatingKind, type InlineFieldKind } from '@/lib/forms/document'
+import {
+  FLOATING_LABELS,
+  INLINE_FIELD_KINDS,
+  INLINE_FIELD_LABELS,
+  SIGNATURE_KEY_MAX,
+  documentKeys,
+  nextDocumentKey,
+  pricingOptionsOf,
+  pricingTableNode,
+  signatureKeys,
+  upgradeDocument,
+  type DocTable,
+  type FloatingKind,
+  type InlineFieldKind,
+} from '@/lib/forms/document'
 import { FLOATING_SIZES, INDENT_STEP, LEGACY_LAYOUT, PX_PER_PT, footerBottom, hasHeaderText, headerTop, paperPt, paperVars, pt, type DocumentLayout } from '@/lib/forms/document-style'
-import { SAMPLE_PRICING, type PricingItem, type PricingOptions } from '@/lib/forms/pricing'
+import { SAMPLE_PRICING, isPricingRole, pricingTotals, type PricingRole, type PricingRowOptions } from '@/lib/forms/pricing'
 import { PREFILL_BINDINGS, type PrefillBinding } from '@/lib/forms/schema'
 import { cn } from '@/lib/utils'
 import FieldProperties, { type ConditionTarget, type SelectedNode } from './FieldProperties'
@@ -46,8 +61,8 @@ import FloatingLayer, { type FloatingApi, type FloatingItem } from './FloatingLa
 import { DocumentToolbar, TableToolbar, toolbarState } from './DocumentToolbar'
 import { PageSetupMenu } from './PageSetupMenu'
 import TableHandles from './TableHandles'
-import { KEYED_NODES, documentEditorExtensions, fixBlockIds, newBlockId, paperSettings, pricingOptionsOf } from './nodes'
-import PricingItemsDialog from './PricingItemsDialog'
+import { KEYED_NODES, documentEditorExtensions, fixBlockIds, fixPricingTables, newBlockId, paperSettings } from './nodes'
+import PricingProperties, { type PricingContext } from './PricingProperties'
 import { HeaderFooterLine, PageLetterhead, type DocumentLetterhead } from './PaperPage'
 
 /**
@@ -188,7 +203,10 @@ const INSERT_ITEMS: InsertItem[] = [
     icon: Receipt,
     keywords: 'pricing price quote quotation fee cost total vat tax discount',
     hint: 'Block',
-    run: (editor) => insertAndSelect(editor, { type: 'pricingTable', attrs: { key: newKey(editor), label: 'Pricing', items: SAMPLE_PRICING.items, tax: SAMPLE_PRICING.tax ?? null } }),
+    // A table with column types and two sample items, edited like any table
+    run: (editor) => {
+      editor.chain().focus().insertContent(pricingTableNode({ key: newKey(editor), label: 'Pricing' }, SAMPLE_PRICING) as JSONContent).run()
+    },
   },
   { id: 'token', label: 'Merge field', group: 'Fields', icon: Braces, keywords: 'merge company name auto prefill', hint: 'In text', run: (editor) => insertToken(editor, 'company.name') },
   { id: 'controlNo', label: 'Control number', group: 'Fields', icon: Ticket, keywords: 'control number serial', hint: 'In text', run: (editor) => insertAndSelect(editor, { type: 'controlNo' }) },
@@ -291,12 +309,43 @@ function sizeOf(kind: FloatingKind) {
   return FLOATING_SIZES[kind]
 }
 
+/** The pricing table the cursor is in, with the row and column it is in (null outside one). */
+function pricingContextOf(editor: Editor): PricingContext | null {
+  const { state } = editor
+  if (!isInTable(state)) return null
+  let rect: ReturnType<typeof selectedRect>
+  try {
+    rect = selectedRect(state)
+  } catch {
+    return null
+  }
+  const { table, tableStart, map } = rect
+  const settings = table.attrs.pricing as PricingContext['settings'] | null
+  if (!settings) return null
+  const options = pricingOptionsOf(table.toJSON() as DocTable)
+  let rowPos = tableStart
+  for (let index = 0; index < rect.top; index++) rowPos += table.child(index).nodeSize
+  const rowOptions = rect.top > 0 ? ((table.child(rect.top).attrs.item ?? null) as PricingRowOptions | null) : null
+  const head = table.nodeAt(map.map[rect.left])
+  return {
+    pos: tableStart - 1,
+    settings,
+    row: { index: rect.top, pos: rowPos, options: rowOptions, isItem: Boolean(rowOptions && options.items.some((item) => item.id === rowOptions.id)) },
+    column: { index: rect.left, role: isPricingRole(head?.attrs.role) ? head.attrs.role : null },
+    items: options.items.length,
+    total: pricingTotals(options, undefined).total,
+  }
+}
+
+/** An object without its empty values (attributes stay as small as the server keeps them). */
+function compact<T extends object>(value: T): T {
+  return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined && entry !== null && entry !== '')) as T
+}
+
 /** Field blocks that can be lifted off the text as free fields. */
 const BLOCK_TO_FREE = new Set(['signatureBlock', 'acknowledgement', 'longText'])
 
 const round1 = (value: number) => Math.round(value * 2) / 2
-
-const NO_ITEMS: PricingItem[] = []
 
 export default function DocumentEditor({ value, onChange, onUploadImage, disabled, page, onPageChange, letterhead, formName = 'Form' }: Props) {
   const fileInput = useRef<HTMLInputElement>(null)
@@ -334,7 +383,8 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
     immediatelyRender: false,
     editable: !disabled,
     extensions: documentEditorExtensions(),
-    content: value,
+    // Drafts from before pricing tables were tables open as tables
+    content: upgradeDocument(value),
     editorProps: {
       attributes: { class: 'min-h-[12rem]', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Form document' },
       handleKeyDown: (_view, event) => {
@@ -359,10 +409,12 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
       // Palette drops are handled by the page (they may land outside the text); keep ProseMirror out of them
       handleDrop: (_view, event) => Boolean(event.dataTransfer?.types.includes(DROP_TYPE)),
     },
-    // Older documents get their block ids when they open (not an undo step)
+    // Older documents get their block ids, and pricing tables their counted amounts, when they open (not an undo step)
     onCreate: ({ editor: created }) => {
-      const tr = fixBlockIds(created.state)
-      if (tr) created.view.dispatch(tr.setMeta('addToHistory', false))
+      for (const fix of [fixBlockIds, fixPricingTables]) {
+        const tr = fix(created.state)
+        if (tr) created.view.dispatch(tr.setMeta('addToHistory', false))
+      }
     },
     onUpdate: ({ editor: current }) => onChangeRef.current(current.getJSON()),
   })
@@ -373,39 +425,6 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
     const storage = paperSettings(editor)
     if (storage) storage.scale = scale
   }, [editor, scale])
-
-  // A pricing table's items open in a dialog (double-click on the table, or "Edit items" in its properties)
-  const [pricing, setPricing] = useState<{ pos: number; options: PricingOptions } | null>(null)
-  const openPricing = useCallback(
-    (pos: number) => {
-      if (!editor || disabled) return
-      const node = editor.state.doc.nodeAt(pos)
-      if (node?.type.name !== 'pricingTable') return
-      editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)))
-      setPricing({ pos, options: pricingOptionsOf(node.attrs) })
-    },
-    [disabled, editor]
-  )
-  useEffect(() => {
-    if (!editor) return
-    const storage = paperSettings(editor)
-    if (!storage) return
-    storage.openPricing = openPricing
-    return () => {
-      storage.openPricing = null
-    }
-  }, [editor, openPricing])
-
-  function savePricing(items: PricingItem[]) {
-    if (!editor || !pricing) return
-    const node = editor.state.doc.nodeAt(pricing.pos)
-    if (node?.type.name === 'pricingTable') {
-      const tr = editor.state.tr.setNodeMarkup(pricing.pos, undefined, { ...node.attrs, items })
-      tr.setSelection(NodeSelection.create(tr.doc, pricing.pos))
-      editor.view.dispatch(tr)
-    }
-    setPricing(null)
-  }
 
   // Fit the page to the available width; follow the page's height as the document grows
   useEffect(() => {
@@ -488,6 +507,11 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
       current.state.doc.forEach((block, offset) => {
         const visit = (child: typeof block, pos: number) => {
           const name = child.type.name
+          const pricing = name === 'table' ? (child.attrs.pricing as PricingContext['settings'] | null) : null
+          if (pricing) {
+            outline.push({ id: `n${pos}`, pos, floating: null, name: 'pricingTable', label: pricing.label || 'Pricing', detail: 'Pricing table', required: pricing.required === true, staff: pricing.filledBy === 'staff' })
+            return
+          }
           if (!KEYED_NODES.has(name) && name !== 'token' && name !== 'controlNo') return
           outline.push({
             id: `n${pos}`,
@@ -522,6 +546,7 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
         floating,
         layout: (current.state.doc.attrs.layout ?? null) as DocumentLayout | null,
         toolbar: toolbarState(current),
+        pricing: pricingContextOf(current),
       }
     },
   })
@@ -533,7 +558,8 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
 
   // Selecting a field opens its properties; leaving it goes back to the palette
   const selectedPos = view?.selected?.pos ?? null
-  const selectionKey = selectedPos !== null ? `n${selectedPos}` : selectedFloating ? `f${selectedFloating}` : null
+  const pricingPos = view?.pricing?.pos ?? null
+  const selectionKey = selectedPos !== null ? `n${selectedPos}` : selectedFloating ? `f${selectedFloating}` : pricingPos !== null ? `p${pricingPos}` : null
   useEffect(() => {
     if (selectionKey !== null) setTab('properties')
     else setTab((current) => (current === 'properties' ? lastPaletteTab.current : current))
@@ -549,7 +575,7 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
     if (!editor || selectionKey === null) return []
     const list: ConditionTarget[] = []
     editor.state.doc.descendants((node) => {
-      if (!KEYED_NODES.has(node.type.name) || node.type.name === 'signatureBlock' || node.type.name === 'repeatingTable' || node.type.name === 'pricingTable') return
+      if (!KEYED_NODES.has(node.type.name) || node.type.name === 'signatureBlock' || node.type.name === 'repeatingTable') return
       const kind = node.attrs.kind === 'yes_no' ? 'yes_no' : node.attrs.kind === 'select' ? 'select' : 'other'
       list.push({ key: String(node.attrs.key), label: String(node.attrs.label || node.attrs.key), kind, options: Array.isArray(node.attrs.options) ? node.attrs.options : [] })
     })
@@ -560,6 +586,37 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
     }
     return list
   }, [editor, floating, selectionKey])
+
+  // ── Pricing tables: settings, the row's options, the column's type ──────
+  function updatePricing(patch: Partial<PricingContext['settings']>) {
+    const context = view?.pricing
+    const node = context && editor ? editor.state.doc.nodeAt(context.pos) : null
+    if (!editor || !node || node.type.name !== 'table' || !node.attrs.pricing) return
+    editor.view.dispatch(editor.state.tr.setNodeMarkup(context!.pos, undefined, { ...node.attrs, pricing: compact({ ...node.attrs.pricing, ...patch }) }))
+  }
+
+  function updatePricingRow(patch: Partial<PricingRowOptions>) {
+    const context = view?.pricing
+    const row = context && editor ? editor.state.doc.nodeAt(context.row.pos) : null
+    if (!editor || !row || row.type.name !== 'tableRow' || context!.row.index === 0) return
+    editor.view.dispatch(editor.state.tr.setNodeMarkup(context!.row.pos, undefined, { ...row.attrs, item: compact({ ...(row.attrs.item ?? {}), ...patch }) }))
+  }
+
+  /** The first row's cell at the cursor's column gets the type (another column holding it loses it). */
+  function setPricingRole(role: PricingRole | null) {
+    const context = view?.pricing
+    const table = context && editor ? editor.state.doc.nodeAt(context.pos) : null
+    if (!editor || !table || table.type.name !== 'table') return
+    const map = TableMap.get(table)
+    const target = map.map[context!.column.index]
+    const tr = editor.state.tr
+    table.child(0).forEach((cell, offset) => {
+      const rel = 1 + offset
+      const next = rel === target ? role : cell.attrs.role === role ? null : cell.attrs.role
+      if (next !== cell.attrs.role) tr.setNodeMarkup(context!.pos + 1 + rel, undefined, { ...cell.attrs, role: next })
+    })
+    if (tr.docChanged) editor.view.dispatch(tr)
+  }
 
   function updateSelected(patch: Record<string, unknown>) {
     if (!editor || !view?.selected) return
@@ -850,6 +907,10 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
                       if (item.floating) {
                         setSelectedFloating(item.floating)
                         layerRef.current?.reveal(item.floating)
+                      } else if (item.pos !== null && item.name === 'pricingTable' && editor) {
+                        // Into the table's first cell (its properties follow the cursor)
+                        setSelectedFloating(null)
+                        editor.chain().focus().setTextSelection(item.pos + 4).scrollIntoView().run()
                       } else if (item.pos !== null) selectAt(item.pos)
                     }}
                     className={cn('flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-gray-50', active && 'bg-green-50 text-green-800 hover:bg-green-50')}
@@ -994,14 +1055,6 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
           </div>
         </div>
         <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="hidden" onChange={insertImage} />
-        <PricingItemsDialog
-          open={pricing !== null}
-          items={pricing?.options.items ?? NO_ITEMS}
-          discount={pricing?.options.discount === true}
-          tax={pricing?.options.tax ?? null}
-          onSave={savePricing}
-          onClose={() => setPricing(null)}
-        />
       </div>
 
       {/* Panel */}
@@ -1096,8 +1149,9 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
                 onDelete={deleteSelected}
                 onClose={() => editor.chain().focus().setTextSelection(view.selected!.pos).run()}
                 onConvert={view.selected.name === 'field' ? textToFloat : BLOCK_TO_FREE.has(view.selected.name) ? blockToFloat : undefined}
-                onEditPricing={view.selected.name === 'pricingTable' ? () => openPricing(view.selected!.pos) : undefined}
               />
+            ) : editor && view?.pricing ? (
+              <PricingProperties context={view.pricing} onSettings={updatePricing} onRow={updatePricingRow} onRole={setPricingRole} />
             ) : (
               <div className="py-10 text-center text-sm text-gray-400">
                 <SlidersHorizontal className="mx-auto mb-2 h-6 w-6 text-gray-300" aria-hidden="true" />

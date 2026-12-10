@@ -70,19 +70,27 @@ describe('DocumentForm (on screen, D38)', () => {
     // A centred table at 60% of the line, its first row 30pt high
     expect(html).toContain('<div class="doc-table" style="width:60%;margin-left:auto;margin-right:auto">')
     expect(html).toContain('<tr style="height:30pt">')
-    // Items and prices; the quantity the tenant sets is an input, the optional item a checkbox
-    expect(html).toContain('Permit fee')
+    // The pricing table is the document's table: its section row, items and prices as written
+    expect(html).toContain('<div class="doc-table" id="t-fees" tabindex="-1">')
+    expect(html).toContain('<td colSpan="5" style="background-color:#f3f4f6">')
+    expect(html).toContain('Permits and services')
+    expect(html).toContain('Processing of the permit')
     expect(html).toContain('₱1,500.00')
-    expect(html).toMatch(/<input type="number" id="t-fees-i2"[^>]*value="4"/)
+    // The quantity the tenant sets is an input, the optional item a checkbox; amounts are counted (not the stale one)
+    expect(html).toMatch(/<input id="t-fees-i2" type="number"[^>]*value="4"/)
     expect(html).toContain('id="t-fees-i3-include"')
     expect(html).not.toContain('id="t-fees-i1"')
+    expect(html).toContain('₱901.80')
+    expect(html).not.toContain('₱999.00')
     // 1,500 + 4 × 250.50 less 10% + 800 = 3,201.80; VAT 12% = 384.22 → 3,586.02
-    expect(html).toContain('₱3,586.02')
+    expect(html).toContain('<span>Total</span><span>₱3,586.02</span>')
   })
 
   it('shows a pricing table read-only to staff', () => {
     const html = renderToStaticMarkup(createElement(DocumentForm, { schema: schemaOf(PRICING_DOCUMENT), values: {}, editable: 'none', idPrefix: 'v' }))
     expect(html).not.toContain('id="v-fees-i2"')
+    // The optional item is shown left out (grey, no amount)
+    expect(html).toMatch(/<tr style="color:#9ca3af">.*?Cleaning/)
     // Starting quantities, optional item left out: 1,500 + 450.90 = 1,950.90; VAT 234.11 → 2,185.01
     expect(html).toContain('₱2,185.01')
   })

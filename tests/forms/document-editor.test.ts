@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { getSchema } from '@tiptap/react'
 import { EditorState } from '@tiptap/pm/state'
-import { documentEditorExtensions, fixBlockIds, fixFieldKeys } from '@/components/forms/document/nodes'
+import { documentEditorExtensions, fixBlockIds, fixFieldKeys, fixPricingTables } from '@/components/forms/document/nodes'
 import { parseFormDocument, starterDocument } from '@/lib/forms/document'
 import { IMAGE_OK, PRICING_DOCUMENT, RICH_DOCUMENT, SAMPLE_DOCUMENT } from './fixtures'
 
@@ -82,5 +82,29 @@ describe('document editor schema (D38)', () => {
   it('leaves a document with good keys alone', () => {
     const doc = schema.nodeFromJSON(parsed(SAMPLE_DOCUMENT).document)
     expect(fixFieldKeys(EditorState.create({ schema, doc }))).toBeNull()
+  })
+
+  it('numbers new pricing rows and counts the Amount column as the table changes', () => {
+    const json = JSON.parse(JSON.stringify(parsed(PRICING_DOCUMENT).document))
+    const isPricing = (block: { type: string; attrs?: { pricing?: unknown } }) => block.type === 'table' && Boolean(block.attrs?.pricing)
+    // A row added with the table toolbar: no item id yet
+    const cell = (text: string) => ({ type: 'tableCell', content: [{ type: 'paragraph', ...(text ? { content: [{ type: 'text', text }] } : {}) }] })
+    json.content.find(isPricing).content.push({ type: 'tableRow', content: [cell('Extra'), cell('100'), cell('3'), cell(''), cell('')] })
+    const state = EditorState.create({ schema, doc: schema.nodeFromJSON(json) })
+    const tr = fixPricingTables(state)
+    expect(tr).not.toBeNull()
+    const next = state.apply(tr!)
+    // Nothing more to do once fixed
+    expect(fixPricingTables(next)).toBeNull()
+    const table = next.doc.toJSON().content.find(isPricing)
+    expect(table.content.map((row: { attrs: { item: { id: string } | null } }) => row.attrs.item?.id ?? null)).toEqual([null, 'i9', 'i1', 'i2', 'i3', 'i4'])
+    // Amounts with the starting quantities (optional items too), right-aligned; the section row has none
+    const amounts = table.content.slice(2).map((row: { content: Array<{ content: Array<{ attrs: { textAlign: string }; content?: Array<{ text: string }> }> }> }) => {
+      const paragraph = row.content[4].content[0]
+      return `${paragraph.attrs.textAlign}:${paragraph.content?.[0].text ?? ''}`
+    })
+    expect(amounts).toEqual(['right:₱1,500.00', 'right:₱450.90', 'right:₱800.00', 'right:₱300.00'])
+    // The pricing table's key is a field key like any other
+    expect(fixFieldKeys(next)).toBeNull()
   })
 })

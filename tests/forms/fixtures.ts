@@ -166,11 +166,15 @@ export const RICH_DOCUMENT = {
 }
 
 const cell = (content: unknown[]) => ({ type: 'tableCell', content: [{ type: 'paragraph', content }] })
+const right = { textAlign: 'right' }
+const head = (role: string, text: string, align?: object) => ({ type: 'tableHeader', attrs: { role }, content: [{ type: 'paragraph', ...(align ? { attrs: align } : {}), content: [{ type: 'text', text }] }] })
+const td = (text: string, align?: object) => ({ type: 'tableCell', content: [{ type: 'paragraph', ...(align ? { attrs: align } : {}), ...(text ? { content: [{ type: 'text', text }] } : {}) }] })
 
 /**
- * A quotation: a narrower centred table with a taller row, a pricing table (discounts, VAT, an item whose quantity
- * the tenant sets, an optional item) and a signature switched to a free field (its printed name and date as free
- * fields under the signature block's keys). In Caladea, which has no peso sign: amounts print in Tinos.
+ * A quotation: a narrower centred table with a taller row, a pricing table (a table with column types: a merged
+ * section row, an item with a description under its name, discounts, VAT, an item whose quantity the tenant sets, an
+ * optional item, and a stale amount the server clears) and a signature switched to a free field (its printed name and
+ * date as free fields under the signature block's keys). In Caladea, which has no peso sign: amounts print in Tinos.
  */
 export const PRICING_DOCUMENT = {
   type: 'doc',
@@ -193,20 +197,26 @@ export const PRICING_DOCUMENT = {
       ],
     },
     {
-      type: 'pricingTable',
-      attrs: {
-        id: 'bprice',
-        key: 'fees',
-        label: 'Fees',
-        required: true,
-        discount: true,
-        tax: { label: 'VAT', rate: 12 },
-        items: [
-          { id: 'i1', name: 'Permit fee', description: 'Processing of the permit', price: 1500, qty: 1 },
-          { id: 'i2', name: 'Security guard (per hour)', price: 250.5, qty: 2, discount: 10, editableQty: true, minQty: 1, maxQty: 12 },
-          { id: 'i3', name: 'Cleaning', price: 800, qty: 1, optional: true },
-        ],
-      },
+      type: 'table',
+      attrs: { id: 'bprice', pricing: { key: 'fees', label: 'Fees', required: true, tax: { label: 'VAT', rate: 12 } } },
+      content: [
+        { type: 'tableRow', content: [head('item', 'Item'), head('price', 'Unit price', right), head('qty', 'Qty', right), head('discount', 'Discount', right), head('amount', 'Amount', right)] },
+        // A section heading: one cell across the table, no price
+        { type: 'tableRow', attrs: { item: { id: 'i9' } }, content: [{ type: 'tableCell', attrs: { colspan: 5, background: '#f3f4f6' }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Permits and services', marks: [{ type: 'bold' }] }] }] }] },
+        {
+          type: 'tableRow',
+          attrs: { item: { id: 'i1' } },
+          content: [
+            { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Permit fee' }] }, { type: 'paragraph', content: [{ type: 'text', text: 'Processing of the permit' }] }] },
+            td('₱1,500.00', right),
+            td('1', right),
+            td('', right),
+            td('₱999.00', right),
+          ],
+        },
+        { type: 'tableRow', attrs: { item: { id: 'i2', editableQty: true, minQty: 1, maxQty: 12 } }, content: [td('Security guard (per hour)'), td('250.50', right), td('2', right), td('10%', right), td('', right)] },
+        { type: 'tableRow', attrs: { item: { id: 'i3', optional: true } }, content: [td('Cleaning'), td('800', right), td('', right), td('', right), td('', right)] },
+      ],
     },
     { type: 'paragraph', attrs: { id: 'bsign' } },
   ],

@@ -2,6 +2,8 @@ import React from 'react'
 import { Image, Page, Line as SvgLine, Svg, Text, View } from '@react-pdf/renderer'
 import {
   floatingByAnchor,
+  pricingColumns,
+  upgradeDocument,
   signatureKeys,
   tableColumnWidths,
   tableSlots,
@@ -14,13 +16,14 @@ import {
   type DocList,
   type DocMark,
   type DocParagraph,
-  type DocPricingTable,
   type DocTable,
+  type DocTableCell,
   type DocTextBlock,
   type FieldSize,
   type FloatingField,
+  type TableSlot,
 } from '@/lib/forms/document'
-import { formatCentavos, formatQty, pricingTotals, type PricingItem } from '@/lib/forms/pricing'
+import { formatCentavos, formatQty, pricingTotals, type PricingItem, type PricingRole } from '@/lib/forms/pricing'
 import {
   BLOCK_AFTER,
   DEFAULT_HIGHLIGHT,
@@ -203,8 +206,51 @@ function TextBlock({ node, ctx, flush = false }: { node: DocTextBlock; ctx: Cont
 }
 
 /**
+ * What a pricing table prints from the answers: its field, the counted lines by item id, the column of each type.
+ * On a blank form, what the person filling in decides (quantities they may change, optional items, and so the
+ * amounts of those lines and the totals) is left empty to write in.
+ */
+function pricingOf(node: DocTable, ctx: Context) {
+  const key = node.attrs?.pricing?.key
+  const field = key ? ctx.fields.get(key) : undefined
+  if (!key || !field || field.type !== 'pricing') return null
+  const totals = pricingTotals(field, ctx.blank ? undefined : ctx.values[key])
+  const roleAt = new Map(Object.entries(pricingColumns(node)).map(([role, col]) => [col as number, role as PricingRole]))
+  const decided = (item: PricingItem) => !ctx.blank || (!item.optional && !item.editableQty)
+  return { field, totals, lines: new Map(totals.lines.map((line) => [line.item.id, line])), roleAt, decided, variable: field.items.some((item) => !decided(item)) }
+}
+
+/** The totals under a pricing table (lines to write on when the person filling in decides them). */
+function PricingTotalsPdf({ pricing, ctx }: { pricing: NonNullable<ReturnType<typeof pricingOf>>; ctx: Context }) {
+  const { field, totals, variable } = pricing
+  const size = cellFontSize(ctx.layout)
+  const text = { fontFamily: pdfFontFamily(ctx.layout.font), fontSize: size, lineHeight: 1.2 }
+  const money = { fontFamily: pdfFontFamily(moneyFont(ctx.layout.font)), fontSize: size, lineHeight: 1.2, textAlign: 'right' as const }
+  const lines: Array<[string, number, boolean]> = [
+    ['Subtotal', totals.subtotal, false],
+    ...(field.discount ? ([['Discount', -totals.discount, false]] as Array<[string, number, boolean]>) : []),
+    ...(field.tax ? ([[`${field.tax.label} (${formatQty(field.tax.rate)}%)`, totals.tax, false]] as Array<[string, number, boolean]>) : []),
+    ['Total', totals.total, true],
+  ]
+  return (
+    <View style={{ alignSelf: 'flex-end', width: PRICING.totalsWidth, marginTop: 3 }} wrap={false}>
+      {lines.map(([label, value, strong]) => (
+        <View key={label} style={{ flexDirection: 'row', paddingVertical: 1.5, paddingHorizontal: TABLE.padding, ...(strong ? { borderTopWidth: TABLE.border, borderTopColor: TABLE.borderColor, marginTop: 1 } : {}) }}>
+          <Text style={{ ...text, flex: 1, textAlign: 'right', ...(strong ? { fontWeight: 'bold' } : { color: '#374151' }) }}>{label}</Text>
+          <View style={{ width: '50%', marginLeft: 6, ...(variable ? { borderBottomWidth: 0.5, borderBottomColor: TABLE.borderColor } : {}) }}>
+            <Text style={{ ...money, ...(strong ? { fontWeight: 'bold' } : {}) }}>{variable ? ' ' : formatCentavos(value)}</Text>
+          </View>
+        </View>
+      ))}
+    </View>
+  )
+}
+
+/**
  * A table. Each cell draws its own top and left border, so a merged cell has no line through it: it prints its
- * content in its first row, and the rows below show the rest of it (no top border, same background).
+ * content in its first row, and the rows below show the rest of it (no top border, same background). A pricing table
+ * prints its items as written, with the counted amounts and answered quantities, a box before optional items (crossed
+ * when included), rows left out in grey, and the totals under it.
  */
 function Table({ node, ctx }: { node: DocTable; ctx: Context }) {
   const slots = tableSlots(node)
@@ -216,163 +262,80 @@ function Table({ node, ctx }: { node: DocTable; ctx: Context }) {
   // A narrower table keeps its width (percent of the line) and position
   const width = node.attrs?.width
   const box = width ? { width: `${width}%`, alignSelf: node.attrs?.align === 'center' ? ('center' as const) : node.attrs?.align === 'right' ? ('flex-end' as const) : ('flex-start' as const) } : {}
-  return (
-    <View style={{ marginBottom: TABLE.after, ...box, ...(borders ? { borderWidth: border.width, borderColor: border.color } : {}) }}>
-      {slots.map((row, rowIndex) => (
-        <View key={rowIndex} style={{ flexDirection: 'row', ...(node.content[rowIndex]?.attrs?.height ? { minHeight: node.content[rowIndex].attrs?.height } : {}) }} wrap={false}>
-          {row.map((slot, slotIndex) => {
-            const header = slot.cell.type === 'tableHeader'
-            const background = slot.cell.attrs?.background ?? (header ? TABLE.headerBackground : undefined)
-            const flex = widths.slice(slot.col, slot.col + slot.colspan).reduce((sum, width) => sum + width, 0)
-            return (
-              <View
-                key={slotIndex}
-                style={{
-                  flex,
-                  padding: TABLE.padding,
-                  minHeight: TABLE.minHeight,
-                  ...(background ? { backgroundColor: background } : {}),
-                  ...(borders && slot.col > 0 ? { borderLeftWidth: border.width, borderLeftColor: border.color } : {}),
-                  ...(borders && rowIndex > 0 && slot.first ? { borderTopWidth: border.width, borderTopColor: border.color } : {}),
-                }}
-              >
-                {slot.first
-                  ? slot.cell.content.map((child, childIndex) =>
-                      child.type === 'paragraph' ? (
-                        <Text
-                          key={childIndex}
-                          style={{ fontFamily: pdfFontFamily(ctx.layout.font), fontSize: size, ...formatStyle(child.attrs, ctx, { before: 0, after: 0, lineHeight }) }}
-                        >
-                          {child.content?.length ? <Inline nodes={child.content} ctx={ctx} base={{ family: ctx.layout.font, fontSize: size, bold: header }} /> : ' '}
-                        </Text>
-                      ) : (
-                        <List key={childIndex} node={child} ctx={ctx} depth={1} />
-                      )
-                    )
-                  : null}
-              </View>
-            )
-          })}
+  const pricing = node.attrs?.pricing ? pricingOf(node, ctx) : null
+
+  const paragraphs = (cell: DocTableCell, header: boolean, family: FontFamily, muted: object) =>
+    cell.content.map((child, childIndex) =>
+      child.type === 'paragraph' ? (
+        <Text key={childIndex} style={{ fontFamily: pdfFontFamily(family), fontSize: size, ...formatStyle(child.attrs, ctx, { before: 0, after: 0, lineHeight }), ...muted }}>
+          {child.content?.length ? <Inline nodes={child.content} ctx={ctx} base={{ family, fontSize: size, bold: header }} /> : ' '}
+        </Text>
+      ) : (
+        <List key={childIndex} node={child} ctx={ctx} depth={1} />
+      )
+    )
+
+  /** A cell's content: computed for a pricing row's amount, answered quantity and optional box; else as written. */
+  function content(slot: TableSlot, rowIndex: number) {
+    const header = slot.cell.type === 'tableHeader'
+    const id = rowIndex > 0 ? node.content[rowIndex]?.attrs?.item?.id : undefined
+    const line = pricing && id ? pricing.lines.get(id) : undefined
+    const role = line ? pricing?.roleAt.get(slot.col) : undefined
+    const muted = line && !ctx.blank && !line.included ? { color: PRICING.excludedColor } : {}
+    const family = role === 'price' || role === 'amount' ? moneyFont(ctx.layout.font) : ctx.layout.font
+    const first = slot.cell.content[0]?.type === 'paragraph' ? slot.cell.content[0] : undefined
+    const computed = (value: string) => (
+      <Text style={{ fontFamily: pdfFontFamily(family), fontSize: size, ...formatStyle(first?.attrs, ctx, { before: 0, after: 0, lineHeight }), ...muted }}>{value}</Text>
+    )
+    if (line && pricing && role === 'amount') return computed(!pricing.decided(line.item) ? ' ' : line.included ? formatCentavos(line.net) : '—')
+    if (line && role === 'qty' && line.item.editableQty) return computed(ctx.blank ? ' ' : formatQty(line.qty))
+    if (line && role === 'item' && line.item.optional) {
+      return (
+        <View style={{ flexDirection: 'row' }}>
+          <View style={{ marginRight: 4, marginTop: 1.5 }}>
+            <Box size={PRICING.box} checked={!ctx.blank && line.included} />
+          </View>
+          <View style={{ flex: 1 }}>{paragraphs(slot.cell, header, family, muted)}</View>
         </View>
-      ))}
+      )
+    }
+    return paragraphs(slot.cell, header, family, muted)
+  }
+
+  return (
+    <View style={{ marginBottom: TABLE.after, ...box }}>
+      <View style={borders ? { borderWidth: border.width, borderColor: border.color } : {}}>
+        {slots.map((row, rowIndex) => (
+          <View key={rowIndex} style={{ flexDirection: 'row', ...(node.content[rowIndex]?.attrs?.height ? { minHeight: node.content[rowIndex].attrs?.height } : {}) }} wrap={false}>
+            {row.map((slot, slotIndex) => {
+              const header = slot.cell.type === 'tableHeader'
+              const background = slot.cell.attrs?.background ?? (header ? TABLE.headerBackground : undefined)
+              const flex = widths.slice(slot.col, slot.col + slot.colspan).reduce((sum, columnWidth) => sum + columnWidth, 0)
+              return (
+                <View
+                  key={slotIndex}
+                  style={{
+                    flex,
+                    padding: TABLE.padding,
+                    minHeight: TABLE.minHeight,
+                    ...(background ? { backgroundColor: background } : {}),
+                    ...(borders && slot.col > 0 ? { borderLeftWidth: border.width, borderLeftColor: border.color } : {}),
+                    ...(borders && rowIndex > 0 && slot.first ? { borderTopWidth: border.width, borderTopColor: border.color } : {}),
+                  }}
+                >
+                  {slot.first ? content(slot, rowIndex) : null}
+                </View>
+              )
+            })}
+          </View>
+        ))}
+      </View>
+      {pricing && <PricingTotalsPdf pricing={pricing} ctx={ctx} />}
     </View>
   )
 }
 
 const IMAGE_ALIGN = { left: 'flex-start', right: 'flex-end' } as const
-
-/**
- * A pricing table: items with their price, quantity, discount and amount, then the totals. Optional items have a box,
- * crossed when included. On a blank form, what the person filling in decides (quantities they may change, optional
- * items, and so the totals) is left empty to write in; fixed lines keep their amounts.
- */
-function PricingTable({ node, ctx }: { node: DocPricingTable; ctx: Context }) {
-  const field = ctx.fields.get(node.attrs.key)
-  const options = field?.type === 'pricing' ? field : node.attrs
-  const totals = pricingTotals(options, ctx.blank ? undefined : ctx.values[node.attrs.key])
-  const font = pdfFontFamily(ctx.layout.font)
-  const money = pdfFontFamily(moneyFont(ctx.layout.font))
-  const size = cellFontSize(ctx.layout)
-  const optional = options.items.some((item) => item.optional)
-  const decided = (item: PricingItem) => !ctx.blank || (!item.optional && !item.editableQty)
-  const variable = options.items.some((item) => !decided(item))
-  const border = { width: TABLE.border, color: TABLE.borderColor }
-  const cell = { paddingHorizontal: TABLE.padding, paddingVertical: 3, justifyContent: 'center' as const }
-  const text = { fontFamily: font, fontSize: size, lineHeight: 1.2 }
-  const amount = { fontFamily: money, fontSize: size, lineHeight: 1.2, textAlign: 'right' as const }
-  const columns: Array<{ id: string; label: string; flex?: number; width?: number; right?: boolean }> = [
-    ...(optional ? [{ id: 'box', label: '', width: PRICING.box }] : []),
-    { id: 'item', label: 'Item', flex: PRICING.columns.item },
-    { id: 'price', label: 'Unit price', flex: PRICING.columns.price, right: true },
-    { id: 'qty', label: 'Qty', flex: PRICING.columns.qty, right: true },
-    ...(options.discount ? [{ id: 'discount', label: 'Disc.', flex: PRICING.columns.discount, right: true }] : []),
-    { id: 'amount', label: 'Amount', flex: PRICING.columns.amount, right: true },
-  ]
-  const width = (column: (typeof columns)[number]) => (column.width ? { width: column.width } : { flex: column.flex })
-  const divider = (index: number) => (index > 0 ? { borderLeftWidth: border.width, borderLeftColor: border.color } : {})
-  const summary: Array<[string, number, boolean?]> = [
-    ['Subtotal', totals.subtotal],
-    ...(options.discount ? ([['Discount', -totals.discount]] as Array<[string, number]>) : []),
-    ...(options.tax ? ([[`${options.tax.label} (${formatQty(options.tax.rate)}%)`, totals.tax]] as Array<[string, number]>) : []),
-    ['Total', totals.total, true],
-  ]
-
-  return (
-    <View style={{ marginBottom: BLOCK_AFTER }}>
-      <Text style={{ fontFamily: font, fontWeight: 'bold', fontSize: PRICING.labelSize, marginBottom: 3 }}>{node.attrs.label}</Text>
-      <View style={{ borderWidth: border.width, borderColor: border.color }}>
-        <View style={{ flexDirection: 'row', backgroundColor: TABLE.headerBackground }} wrap={false}>
-          {columns.map((column, index) => (
-            <View key={column.id} style={{ ...cell, ...width(column), ...divider(index) }}>
-              <Text style={{ ...text, fontWeight: 'bold', textAlign: column.right ? 'right' : 'left' }}>{column.label}</Text>
-            </View>
-          ))}
-        </View>
-        {totals.lines.map((line) => {
-          const known = decided(line.item)
-          const muted = !ctx.blank && !line.included ? { color: '#9ca3af' } : {}
-          return (
-            <View key={line.item.id} style={{ flexDirection: 'row', borderTopWidth: border.width, borderTopColor: border.color, minHeight: TABLE.minHeight }} wrap={false}>
-              {columns.map((column, index) => {
-                const style = { ...cell, ...width(column), ...divider(index) }
-                switch (column.id) {
-                  case 'box':
-                    return (
-                      <View key={column.id} style={{ ...style, alignItems: 'center' }}>
-                        {line.item.optional ? <Box size={8} checked={!ctx.blank && line.included} /> : null}
-                      </View>
-                    )
-                  case 'item':
-                    return (
-                      <View key={column.id} style={style}>
-                        <Text style={{ ...text, ...muted }}>{line.item.name}</Text>
-                        {line.item.description ? <Text style={{ ...text, fontSize: Math.max(6, size - 1.5), color: PRICING.descriptionColor }}>{line.item.description}</Text> : null}
-                      </View>
-                    )
-                  case 'price':
-                    return (
-                      <View key={column.id} style={style}>
-                        <Text style={{ ...amount, ...muted }}>{formatCentavos(Math.round(line.item.price * 100))}</Text>
-                      </View>
-                    )
-                  case 'qty':
-                    return (
-                      <View key={column.id} style={style}>
-                        <Text style={{ ...text, ...muted, textAlign: 'right' }}>{ctx.blank && line.item.editableQty ? ' ' : formatQty(line.qty)}</Text>
-                      </View>
-                    )
-                  case 'discount':
-                    return (
-                      <View key={column.id} style={style}>
-                        <Text style={{ ...text, ...muted, textAlign: 'right' }}>{line.item.discount ? `${formatQty(line.item.discount)}%` : ' '}</Text>
-                      </View>
-                    )
-                  default:
-                    return (
-                      <View key={column.id} style={style}>
-                        <Text style={{ ...amount, ...muted }}>{!known ? ' ' : line.included ? formatCentavos(line.net) : '—'}</Text>
-                      </View>
-                    )
-                }
-              })}
-            </View>
-          )
-        })}
-      </View>
-      <View style={{ alignSelf: 'flex-end', width: PRICING.totalsWidth, marginTop: 3 }} wrap={false}>
-        {summary.map(([label, value, strong]) => (
-          <View key={label} style={{ flexDirection: 'row', paddingVertical: 1.5, paddingHorizontal: TABLE.padding, ...(strong ? { borderTopWidth: border.width, borderTopColor: border.color, marginTop: 1 } : {}) }}>
-            <Text style={{ ...text, flex: 1, textAlign: 'right', ...(strong ? { fontWeight: 'bold' } : { color: '#374151' }) }}>{label}</Text>
-            {/* On a blank form the totals depend on the person filling in: a line to write them on */}
-            <View style={{ width: '50%', marginLeft: 6, ...(variable ? { borderBottomWidth: 0.5, borderBottomColor: TABLE.borderColor } : {}) }}>
-              <Text style={{ ...amount, ...(strong ? { fontWeight: 'bold' } : {}) }}>{variable ? ' ' : formatCentavos(value)}</Text>
-            </View>
-          </View>
-        ))}
-      </View>
-    </View>
-  )
-}
 
 function FlowBlock({ node, ctx }: { node: DocFlowBlock; ctx: Context }) {
   switch (node.type) {
@@ -463,8 +426,6 @@ function FlowBlock({ node, ctx }: { node: DocFlowBlock; ctx: Context }) {
         </View>
       )
     }
-    case 'pricingTable':
-      return <PricingTable node={node} ctx={ctx} />
     case 'notice':
       return (
         <View
@@ -590,7 +551,8 @@ function PageLine({ line, ctx, title, position }: { line: HeaderFooter; ctx: Con
 
 /** A document form on its page(s), with the letterhead, the control number, the header and the footer. */
 export function DocumentForm({ schema, values, branding, logo, meta, blank = false, images = {} }: FormPdfProps) {
-  const document = schema.document
+  // Stored versions from before pricing tables were tables print them as tables
+  const document = schema.document ? upgradeDocument(schema.document) : undefined
   const layout = layoutOf(document)
   const ctx: Context = {
     values,

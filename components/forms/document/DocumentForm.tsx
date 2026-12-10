@@ -2,14 +2,17 @@
 
 import React, { useEffect, useState } from 'react'
 import { AlertTriangle, FileText, List as ListIcon, PenLine } from 'lucide-react'
-import FormRenderer, { FieldInput, PricingField, SignatureField, TableField } from '@/components/forms/FormRenderer'
+import FormRenderer, { FieldInput, SignatureField, TableField } from '@/components/forms/FormRenderer'
 import Modal from '@/components/ui/Modal'
 import { PREFILL_LABELS } from '@/lib/forms/builder'
 import {
   floatingByAnchor,
+  pricingColumns,
   signatureKeys,
   tableColumnWidths,
+  tableSlots,
   tokenKey,
+  upgradeDocument,
   type DocBlock,
   type DocBlockFormat,
   type DocFlowBlock,
@@ -18,13 +21,15 @@ import {
   type DocMark,
   type DocParagraph,
   type DocTable,
+  type DocTableCell,
   type DocTextBlock,
   type FieldSize,
   type FloatingField,
   type InlineFieldAttrs,
 } from '@/lib/forms/document'
-import { DEFAULT_HIGHLIGHT, INDENT_STEP, INLINE_WIDTHS, PX_PER_PT, layoutOf, paperPt, paperVars, pt } from '@/lib/forms/document-style'
+import { DEFAULT_HIGHLIGHT, INDENT_STEP, INLINE_WIDTHS, PRICING, PX_PER_PT, layoutOf, paperPt, paperVars, pt } from '@/lib/forms/document-style'
 import { formatFormValue } from '@/lib/forms/format'
+import { formatCentavos, formatQty, pricingTotals, qtyLimits, typedQty, withPricingAnswer, type PricingRole, type PricingTotals as PricingTotalsResult } from '@/lib/forms/pricing'
 import { isRequired, type FormData, type FormField, type FormSchema, type FormValue } from '@/lib/forms/schema'
 import { fileRouteUrl } from '@/lib/storage-urls'
 import { cn } from '@/lib/utils'
@@ -260,15 +265,114 @@ function TextBlock({ node, ctx }: { node: DocTextBlock; ctx: Context }) {
   return <List node={node} ctx={ctx} />
 }
 
-/** A table: its width and position (a narrower one), column widths, merged cells, row heights, cell colours. */
+/** What a pricing table shows from the answers: its field, the counted lines by item id, the column of each type. */
+function pricingOf(node: DocTable, ctx: Context) {
+  const key = node.attrs?.pricing?.key
+  const field = key ? ctx.fields.get(key) : undefined
+  if (!key || !field || field.type !== 'pricing') return null
+  const value = ctx.values[key]
+  const totals = pricingTotals(field, value)
+  const columns = pricingColumns(node)
+  const roleAt = new Map(Object.entries(columns).map(([role, col]) => [col as number, role as PricingRole]))
+  return { key, field, value, totals, lines: new Map(totals.lines.map((line) => [line.item.id, line])), roleAt, editable: canEdit(ctx, field) }
+}
+
+/** The totals under a pricing table. */
+function PricingTotals({ field, totals }: { field: Extract<FormField, { type: 'pricing' }>; totals: PricingTotalsResult }) {
+  const lines: Array<[string, number, boolean]> = [
+    ['Subtotal', totals.subtotal, false],
+    ...(field.discount ? ([['Discount', -totals.discount, false]] as Array<[string, number, boolean]>) : []),
+    ...(field.tax ? ([[`${field.tax.label} (${formatQty(field.tax.rate)}%)`, totals.tax, false]] as Array<[string, number, boolean]>) : []),
+    ['Total', totals.total, true],
+  ]
+  return (
+    <div className="doc-pricing-totals">
+      {lines.map(([label, amount, strong]) => (
+        <div key={label} className="doc-pricing-line" {...(strong ? { 'data-total': '' } : {})}>
+          <span>{label}</span>
+          <span>{formatCentavos(amount)}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * A table: its width and position (a narrower one), column widths, merged cells, row heights, cell colours. A
+ * pricing table shows its items as written, with the counted amounts, an input for the quantities the person filling
+ * in may change, a box before optional items, and the totals under it.
+ */
 function Table({ node, ctx }: { node: DocTable; ctx: Context }) {
   const widths = tableColumnWidths(node)
   const total = widths.reduce((sum, width) => sum + width, 0) || 1
   const width = node.attrs?.width
   const align = node.attrs?.align
   const box: React.CSSProperties | undefined = width ? { width: `${width}%`, marginLeft: align ? 'auto' : undefined, marginRight: align === 'center' ? 'auto' : undefined } : undefined
+  const pricing = node.attrs?.pricing ? pricingOf(node, ctx) : null
+  // The column of each cell (cells come in column order)
+  const columnsOf = tableSlots(node).map((row) => row.filter((slot) => slot.first).map((slot) => slot.col))
+
+  function pricedCell(rowIndex: number, cellIndex: number, cell: DocTableCell): React.ReactNode | null {
+    if (!pricing || rowIndex === 0) return null
+    const id = node.content[rowIndex].attrs?.item?.id
+    const line = id ? pricing.lines.get(id) : undefined
+    const role = pricing.roleAt.get(columnsOf[rowIndex]?.[cellIndex] ?? -1)
+    if (!line || !role) return null
+    const first = cell.content[0]?.type === 'paragraph' ? cell.content[0] : undefined
+    const text = (value: string) => <Paragraph node={{ type: 'paragraph', ...(first?.attrs ? { attrs: first.attrs } : {}), content: [{ type: 'text', text: value }] }} ctx={ctx} />
+    const inputId = `${fieldId(ctx, pricing.key)}-${line.item.id}`
+    const set = (patch: Partial<Record<'qty' | 'include', string>>) => ctx.onChange?.(pricing.key, withPricingAnswer(pricing.field, pricing.value, line.item.id, patch))
+    switch (role) {
+      case 'amount':
+        return text(line.included ? formatCentavos(line.net) : '—')
+      case 'qty': {
+        if (!line.item.editableQty) return null
+        if (!pricing.editable) return text(formatQty(line.qty))
+        const limits = qtyLimits(line.item)
+        return (
+          <p style={{ textAlign: first?.attrs?.textAlign ?? 'right' }}>
+            <input
+              id={inputId}
+              type="number"
+              className={cn(INLINE_INPUT, 'w-20 text-right', ctx.errors[pricing.key] ? 'border-red-400 bg-red-50' : 'border-gray-300 bg-white')}
+              value={typedQty(pricing.field, pricing.value, line.item.id)}
+              min={limits.min}
+              max={limits.max}
+              step="any"
+              inputMode="decimal"
+              disabled={!line.included}
+              aria-label={`Quantity of ${line.item.name} (${formatQty(limits.min)} to ${formatQty(limits.max)})`}
+              onChange={(event) => set({ qty: event.target.value })}
+            />
+          </p>
+        )
+      }
+      case 'item': {
+        if (!line.item.optional) return null
+        return (
+          <div className="flex items-start gap-1.5">
+            <input
+              id={`${inputId}-include`}
+              type="checkbox"
+              className="mt-[0.2em] rounded-sm border-gray-500 text-green-600 focus:ring-green-500"
+              checked={line.included}
+              disabled={!pricing.editable}
+              aria-label={`Include ${line.item.name}`}
+              onChange={(event) => set({ include: event.target.checked ? 'yes' : 'no' })}
+            />
+            <div className="min-w-0 flex-1">
+              {cell.content.map((child, childIndex) => (child.type === 'paragraph' ? <Paragraph key={childIndex} node={child} ctx={ctx} /> : <List key={childIndex} node={child} ctx={ctx} />))}
+            </div>
+          </div>
+        )
+      }
+      default:
+        return null
+    }
+  }
+
   return (
-    <div className="doc-table" style={box}>
+    <div className="doc-table" style={box} {...(pricing ? { id: fieldId(ctx, pricing.key), tabIndex: -1 } : {})}>
       <table data-borders={node.attrs?.borders === 'none' ? 'none' : undefined}>
         <colgroup>
           {widths.map((columnWidth, index) => (
@@ -276,20 +380,31 @@ function Table({ node, ctx }: { node: DocTable; ctx: Context }) {
           ))}
         </colgroup>
         <tbody>
-          {node.content.map((row, rowIndex) => (
-            <tr key={rowIndex} style={row.attrs?.height ? { height: pt(row.attrs.height) } : undefined}>
-              {row.content.map((cell, cellIndex) => {
-                const Cell = cell.type === 'tableHeader' ? 'th' : 'td'
-                return (
-                  <Cell key={cellIndex} colSpan={cell.attrs?.colspan} rowSpan={cell.attrs?.rowspan} style={cell.attrs?.background ? { backgroundColor: cell.attrs.background } : undefined}>
-                    {cell.content.map((child, childIndex) => (child.type === 'paragraph' ? <Paragraph key={childIndex} node={child} ctx={ctx} /> : <List key={childIndex} node={child} ctx={ctx} />))}
-                  </Cell>
-                )
-              })}
-            </tr>
-          ))}
+          {node.content.map((row, rowIndex) => {
+            const line = pricing && row.attrs?.item ? pricing.lines.get(row.attrs.item.id) : undefined
+            const style: React.CSSProperties = { ...(row.attrs?.height ? { height: pt(row.attrs.height) } : {}), ...(line && !line.included ? { color: PRICING.excludedColor } : {}) }
+            return (
+              <tr key={rowIndex} style={Object.keys(style).length ? style : undefined}>
+                {row.content.map((cell, cellIndex) => {
+                  const Cell = cell.type === 'tableHeader' ? 'th' : 'td'
+                  return (
+                    <Cell key={cellIndex} colSpan={cell.attrs?.colspan} rowSpan={cell.attrs?.rowspan} style={cell.attrs?.background ? { backgroundColor: cell.attrs.background } : undefined}>
+                      {pricedCell(rowIndex, cellIndex, cell) ??
+                        cell.content.map((child, childIndex) => (child.type === 'paragraph' ? <Paragraph key={childIndex} node={child} ctx={ctx} /> : <List key={childIndex} node={child} ctx={ctx} />))}
+                    </Cell>
+                  )
+                })}
+              </tr>
+            )
+          })}
         </tbody>
       </table>
+      {pricing && (
+        <>
+          <PricingTotals field={pricing.field} totals={pricing.totals} />
+          <FieldError ctx={ctx} keys={[pricing.key]} />
+        </>
+      )}
     </div>
   )
 }
@@ -401,17 +516,6 @@ function FlowBlock({ node, ctx }: { node: DocFlowBlock; ctx: Context }) {
         <div style={{ marginBottom: pt(8) }}>
           <BlockLabel field={field} ctx={ctx} />
           <TableField field={field} value={ctx.values[field.key]} onChange={(rows) => ctx.onChange?.(field.key, rows)} disabled={!canEdit(ctx, field)} idPrefix={ctx.idPrefix} />
-          <FieldError ctx={ctx} keys={[field.key]} />
-        </div>
-      )
-    }
-    case 'pricingTable': {
-      const field = ctx.fields.get(node.attrs.key)
-      if (!field || field.type !== 'pricing') return null
-      return (
-        <div style={{ marginBottom: pt(8) }}>
-          <BlockLabel field={field} ctx={ctx} />
-          <PricingField field={field} value={ctx.values[field.key]} onChange={(rows) => ctx.onChange?.(field.key, rows)} disabled={!canEdit(ctx, field)} idPrefix={ctx.idPrefix} />
           <FieldError ctx={ctx} keys={[field.key]} />
         </div>
       )
@@ -576,7 +680,8 @@ function FloatingInput({ item, ctx, fontSize }: { item: FloatingField; ctx: Cont
 
 /** The document on its page: blocks in order, free fields in their blocks. */
 function PageView({ schema, ctx }: { schema: FormSchema; ctx: Context }) {
-  const document = schema.document
+  // Stored versions from before pricing tables were tables show them as tables
+  const document = schema.document ? upgradeDocument(schema.document) : undefined
   const layout = layoutOf(document)
   const paper = paperPt(schema.page)
   const floating = document ? floatingByAnchor(document) : new Map<string, FloatingField[]>()

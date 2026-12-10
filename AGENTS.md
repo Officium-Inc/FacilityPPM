@@ -154,7 +154,7 @@ components/
                                   and drop, / menu), DocumentToolbar (fonts, sizes, colours, spacing, tables),
                                   PageSetupMenu (paper, margins, default font, header/footer), FloatingLayer (free-placed
                                   fields, block handle and menu, page-end guides), TableHandles (table width, position and
-                                  row heights by dragging), PricingItemsDialog (a pricing table's items), PaperPage
+                                  row heights by dragging), PricingProperties (a pricing table's column types, row options, settings), PaperPage
                                   (letterhead, header/footer,
                                   ScaledPaper; no Tiptap), nodes.tsx (custom nodes, marks, block ids, unique keys, image
                                   corner resize, documentEditorExtensions()), DocumentForm (Page / List view, fill in)

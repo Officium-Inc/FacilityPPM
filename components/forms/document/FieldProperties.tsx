@@ -1,10 +1,9 @@
 'use client'
 
-import { AlignCenter, AlignLeft, AlignRight, ListPlus, Move, Plus, Trash2, Type, X } from 'lucide-react'
+import { AlignCenter, AlignLeft, AlignRight, Move, Plus, Trash2, Type, X } from 'lucide-react'
 import { PREFILL_LABELS, prefillsFor } from '@/lib/forms/builder'
 import { FLOATING_KINDS, FLOATING_LABELS, INLINE_FIELD_KINDS, INLINE_FIELD_LABELS, type FloatingKind, type InlineFieldKind } from '@/lib/forms/document'
 import { FONT_SIZES } from '@/lib/forms/document-style'
-import { DEFAULT_TAX, PRICING_LIMITS, formatCentavos, pricingTotals, type PricingItem, type PricingTax } from '@/lib/forms/pricing'
 import { PREFILL_BINDINGS, SCHEMA_LIMITS, type Condition, type PrefillBinding } from '@/lib/forms/schema'
 import { cn } from '@/lib/utils'
 
@@ -38,8 +37,6 @@ interface Props {
   onConvert?: () => void
   /** Why the field can't be moved into the text (e.g. a signature key too long for a block). */
   convertBlocked?: string
-  /** Opens the items of a pricing table. */
-  onEditPricing?: () => void
 }
 
 const INPUT = 'w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-green-500'
@@ -51,7 +48,6 @@ const TITLES: Record<string, string> = {
   acknowledgement: 'Acknowledgement',
   signatureBlock: 'Signature',
   repeatingTable: 'Repeating table',
-  pricingTable: 'Pricing table',
   token: 'Merge field',
   controlNo: 'Control number',
   image: 'Image',
@@ -181,51 +177,9 @@ function SignatureSwitch({ floating, onConvert, blocked }: { floating: boolean; 
   )
 }
 
-/** A pricing table's settings: its items (in a dialog), the discount column and the tax line. */
-function PricingSettings({ attrs, onChange, onEditPricing }: { attrs: Record<string, unknown>; onChange: Props['onChange']; onEditPricing?: () => void }) {
-  const items = Array.isArray(attrs.items) ? (attrs.items as PricingItem[]) : []
-  const tax = attrs.tax && typeof attrs.tax === 'object' ? (attrs.tax as PricingTax) : null
-  const totals = pricingTotals({ items, ...(attrs.discount === true ? { discount: true } : {}), ...(tax ? { tax } : {}) }, undefined)
-  return (
-    <div className="space-y-3">
-      <div className="rounded-md border border-gray-200 p-2.5">
-        <p className="text-sm text-gray-700">
-          {items.length} item{items.length === 1 ? '' : 's'} · total <span className="font-semibold">{formatCentavos(totals.total)}</span>
-        </p>
-        <p className="text-xs text-gray-400">With the starting quantities{items.some((item) => item.optional) ? ' and optional items as ticked at the start' : ''}.</p>
-        {onEditPricing && (
-          <button type="button" className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-700 hover:border-green-400 hover:bg-green-50 hover:text-green-800" onClick={onEditPricing}>
-            <ListPlus className="h-4 w-4" aria-hidden="true" /> Edit items…
-          </button>
-        )}
-      </div>
-      <Check label="Discount column" hint="A discount in percent per item" checked={attrs.discount === true} onChange={(value) => onChange({ discount: value ? true : null })} />
-      <Check label="Tax line" hint="Added to the subtotal after discounts" checked={Boolean(tax)} onChange={(value) => onChange({ tax: value ? DEFAULT_TAX : null })} />
-      {tax && (
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <label className={LABEL}>Tax name</label>
-            <input className={INPUT} maxLength={PRICING_LIMITS.taxLabel} value={tax.label} onChange={(event) => onChange({ tax: { ...tax, label: event.target.value } })} />
-          </div>
-          <div>
-            <label className={LABEL}>Rate (%)</label>
-            <input
-              type="number"
-              min={0}
-              max={100}
-              step="any"
-              className={INPUT}
-              value={tax.rate}
-              onChange={(event) => onChange({ tax: { ...tax, rate: Math.min(100, Math.max(0, Number(event.target.value) || 0)) } })}
-            />
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
 
-export default function FieldProperties({ selected, targets, onChange, onDelete, onClose, onConvert, convertBlocked, onEditPricing }: Props) {
+
+export default function FieldProperties({ selected, targets, onChange, onDelete, onClose, onConvert, convertBlocked }: Props) {
   const { name, attrs } = selected
   const keyed = typeof attrs.key === 'string' && attrs.key
   const isFloating = name === 'floating'
@@ -496,8 +450,6 @@ export default function FieldProperties({ selected, targets, onChange, onDelete,
               </div>
             </div>
           )}
-
-          {name === 'pricingTable' && <PricingSettings attrs={attrs} onChange={onChange} onEditPricing={onEditPricing} />}
 
           {prefills.length > 0 && !staff && (
             <div>

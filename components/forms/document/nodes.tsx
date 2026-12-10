@@ -14,11 +14,12 @@ import { Table, TableCell, TableHeader, TableRow, TableView } from '@tiptap/exte
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
 import Image from '@tiptap/extension-image'
-import { CalendarDays, CheckSquare, Clock, Hash, ListChecks, PenLine, Receipt, Rows3, ScissorsLineDashed, TextCursorInput, ToggleLeft } from 'lucide-react'
+import { TableMap } from '@tiptap/pm/tables'
+import { CalendarDays, CheckSquare, Clock, Hash, ListChecks, PenLine, Rows3, ScissorsLineDashed, TextCursorInput, ToggleLeft } from 'lucide-react'
 import { PREFILL_LABELS } from '@/lib/forms/builder'
-import { BLOCK_ID_PATTERN, INLINE_FIELD_LABELS, SIGNATURE_KEY_MAX, nextDocumentKey, type InlineFieldKind } from '@/lib/forms/document'
-import { BLOCK_AFTER, INDENT_MAX, INDENT_STEP, LINE_HEIGHT_LIMITS, PRICING, SPACING_MAX, TABLE, normalizeColor, pt } from '@/lib/forms/document-style'
-import { formatCentavos, formatQty, pricingTotals, type PricingItem, type PricingOptions, type PricingTax } from '@/lib/forms/pricing'
+import { BLOCK_ID_PATTERN, INLINE_FIELD_LABELS, SIGNATURE_KEY_MAX, nextDocumentKey, pricingColumns, pricingOptionsOf, type DocTable, type InlineFieldKind } from '@/lib/forms/document'
+import { BLOCK_AFTER, INDENT_MAX, INDENT_STEP, LINE_HEIGHT_LIMITS, SPACING_MAX, normalizeColor, pt } from '@/lib/forms/document-style'
+import { ITEM_ID_PATTERN, formatCentavos, formatQty, isPricingRole, nextItemId, pricingTotals } from '@/lib/forms/pricing'
 import { KEY_PATTERN, type PrefillBinding } from '@/lib/forms/schema'
 import { cn } from '@/lib/utils'
 
@@ -46,15 +47,13 @@ function jsonParse(element: HTMLElement, attribute: string) {
 interface PaperSettings {
   /** The zoom, for node views that resize things by dragging. */
   scale: number
-  /** Opens the items of the pricing table at a position (set by the editor page). */
-  openPricing: ((pos: number) => void) | null
 }
 
 /** The editor's paper settings, shared with the node views. */
 export const PaperStorage = Extension.create({
   name: 'paper',
   addStorage(): PaperSettings {
-    return { scale: 1, openPricing: null }
+    return { scale: 1 }
   },
 })
 
@@ -203,7 +202,6 @@ function BlockFrame({
   icon: Icon,
   title,
   style,
-  onDoubleClick,
 }: {
   selected: boolean
   staff?: boolean
@@ -211,13 +209,11 @@ function BlockFrame({
   icon: typeof PenLine
   title: string
   style?: React.CSSProperties
-  onDoubleClick?: () => void
 }) {
   return (
     <NodeViewWrapper
       className={cn('relative cursor-pointer rounded-sm outline outline-1 outline-offset-2', staff ? 'bg-sky-50/40 outline-sky-300' : 'bg-green-50/40 outline-green-300', selected && 'outline-2 outline-green-600')}
       style={{ fontFamily: PRINT_FONT, ...style }}
-      onDoubleClick={onDoubleClick}
       data-drag-handle
     >
       <span
@@ -316,93 +312,7 @@ function RepeatingTableView({ node, selected }: ReactNodeViewProps) {
   )
 }
 
-/** The pricing options of a pricing table node (what the editor holds; the server whitelists it). */
-export function pricingOptionsOf(attrs: Record<string, unknown>): PricingOptions {
-  const tax = attrs.tax && typeof attrs.tax === 'object' ? (attrs.tax as PricingTax) : undefined
-  return { items: Array.isArray(attrs.items) ? (attrs.items as PricingItem[]) : [], ...(attrs.discount === true ? { discount: true } : {}), ...(tax ? { tax } : {}) }
-}
 
-/** A pricing table as printed with its starting quantities; double-click to edit its items. */
-function PricingTableView({ node, selected, editor, getPos }: ReactNodeViewProps) {
-  const options = pricingOptionsOf(node.attrs)
-  const totals = pricingTotals(options, undefined)
-  const optional = options.items.some((item) => item.optional)
-  const border = `0.75pt solid ${LINE_COLOR}`
-  const cell: React.CSSProperties = { border, padding: `${pt(3)} ${pt(TABLE.padding)}`, verticalAlign: 'middle' }
-  const right: React.CSSProperties = { ...cell, textAlign: 'right' }
-  const flex = PRICING.columns
-  const total = flex.item + flex.price + flex.qty + flex.amount + (options.discount ? flex.discount : 0)
-  const share = (value: number) => `${(value / total) * 100}%`
-  const summary: Array<[string, number, boolean?]> = [
-    ['Subtotal', totals.subtotal],
-    ...(options.discount ? ([['Discount', -totals.discount]] as Array<[string, number]>) : []),
-    ...(options.tax ? ([[`${options.tax.label} (${formatQty(options.tax.rate)}%)`, totals.tax]] as Array<[string, number]>) : []),
-    ['Total', totals.total, true],
-  ]
-  const open = () => {
-    const pos = typeof getPos === 'function' ? getPos() : undefined
-    if (typeof pos === 'number') paperSettings(editor)?.openPricing?.(pos)
-  }
-  return (
-    <BlockFrame
-      selected={selected}
-      staff={node.attrs.filledBy === 'staff'}
-      icon={Receipt}
-      title={`Pricing table${node.attrs.required ? ' *' : ''}`}
-      style={{ marginBottom: pt(BLOCK_AFTER), fontFamily: 'var(--doc-font)' }}
-      onDoubleClick={open}
-    >
-      <p style={{ fontSize: pt(PRICING.labelSize), fontWeight: 700, margin: `0 0 ${pt(3)}` }}>{String(node.attrs.label)}</p>
-      <table className="w-full border-collapse" style={{ tableLayout: 'fixed', fontSize: 'var(--doc-cell-size)', lineHeight: 1.2, margin: 0 }}>
-        <colgroup>
-          {optional && <col style={{ width: pt(PRICING.box) }} />}
-          <col style={{ width: share(flex.item) }} />
-          <col style={{ width: share(flex.price) }} />
-          <col style={{ width: share(flex.qty) }} />
-          {options.discount && <col style={{ width: share(flex.discount) }} />}
-          <col style={{ width: share(flex.amount) }} />
-        </colgroup>
-        <thead>
-          <tr style={{ backgroundColor: TABLE.headerBackground, fontWeight: 700 }}>
-            {optional && <th style={cell} />}
-            <th style={{ ...cell, textAlign: 'left' }}>Item</th>
-            <th style={right}>Unit price</th>
-            <th style={right}>Qty</th>
-            {options.discount && <th style={right}>Disc.</th>}
-            <th style={right}>Amount</th>
-          </tr>
-        </thead>
-        <tbody>
-          {totals.lines.map((line) => (
-            <tr key={line.item.id}>
-              {optional && <td style={{ ...cell, textAlign: 'center' }}>{line.item.optional ? <span className="inline-block" style={{ width: pt(8), height: pt(8), border }} /> : null}</td>}
-              <td style={cell}>
-                {line.item.name}
-                {line.item.description && <span className="block whitespace-pre-line" style={{ fontSize: '0.85em', color: PRICING.descriptionColor }}>{line.item.description}</span>}
-              </td>
-              <td style={right}>{formatCentavos(Math.round(line.item.price * 100))}</td>
-              <td style={right}>
-                {formatQty(line.qty)}
-                {line.item.editableQty && <PenLine className="ml-0.5 inline h-2.5 w-2.5 text-green-700" aria-label="the person filling in can change it" />}
-              </td>
-              {options.discount && <td style={right}>{line.item.discount ? `${formatQty(line.item.discount)}%` : ''}</td>}
-              <td style={right}>{line.included ? formatCentavos(line.net) : '—'}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <div style={{ width: PRICING.totalsWidth, marginLeft: 'auto', marginTop: pt(3), fontSize: 'var(--doc-cell-size)', lineHeight: 1.2 }}>
-        {summary.map(([label, value, strong]) => (
-          <div key={label} className="flex" style={{ padding: `${pt(1.5)} ${pt(TABLE.padding)}`, ...(strong ? { borderTop: border, fontWeight: 700, marginTop: pt(1) } : {}) }}>
-            <span className="flex-1 text-right" style={strong ? undefined : { color: '#374151' }}>{label}</span>
-            <span className="text-right" style={{ width: '50%' }}>{formatCentavos(value)}</span>
-          </div>
-        ))}
-      </div>
-      {options.items.length === 0 && <p className="text-xs text-red-600">Add at least one item (double-click).</p>}
-    </BlockFrame>
-  )
-}
 
 function blockField(name: string, defaults: Record<string, unknown>, view: React.ComponentType<ReactNodeViewProps>) {
   const attribute = `data-form-${name.toLowerCase()}`
@@ -430,7 +340,6 @@ export const RepeatingTableNode = blockField(
   { ...COMMON_DEFAULTS, label: 'Items', columns: [{ label: 'Description', type: 'text', required: true }, { label: 'Quantity', type: 'number' }], maxRows: 10, pdfRows: 5 },
   RepeatingTableView
 )
-export const PricingTableNode = blockField('pricingTable', { ...COMMON_DEFAULTS, label: 'Pricing', items: [], discount: null, tax: null }, PricingTableView)
 
 function PageBreakView({ selected }: ReactNodeViewProps) {
   return (
@@ -577,6 +486,8 @@ export const SizedImage = Image.extend({
 }).configure({ inline: false, allowBase64: false })
 
 // ── Tables: borders on/off, cell colour, width and position, row heights ────
+// Pricing tables are tables too (D38): `pricing` on the table, column types on the first row's cells (`role`), item
+// options on the rows (`item`); every table command works on them. lib/forms/pricing.ts counts the money.
 
 /** A narrower table's width (percent of the line) and position, on the wrapper the table fills. */
 function applyTableBox(wrapper: HTMLElement, node: ProseMirrorNode) {
@@ -587,19 +498,83 @@ function applyTableBox(wrapper: HTMLElement, node: ProseMirrorNode) {
   wrapper.style.marginRight = narrow && node.attrs.align === 'center' ? 'auto' : ''
 }
 
-/** Tiptap's table view (column widths, the resize handles) with the table's width and position applied. */
+/** The totals of a pricing table with its starting quantities, as plain DOM under the table (no HTML from text). */
+function renderPricingTotals(container: HTMLElement, node: ProseMirrorNode) {
+  const table = node.toJSON() as DocTable
+  const options = pricingOptionsOf(table)
+  const totals = pricingTotals(options, undefined)
+  const lines: Array<[string, number, boolean]> = [
+    ['Subtotal', totals.subtotal, false],
+    ...(options.discount ? ([['Discount', -totals.discount, false]] as Array<[string, number, boolean]>) : []),
+    ...(options.tax ? ([[`${options.tax.label} (${formatQty(options.tax.rate)}%)`, totals.tax, false]] as Array<[string, number, boolean]>) : []),
+    ['Total', totals.total, true],
+  ]
+  container.replaceChildren(
+    ...lines.map(([label, value, strong]) => {
+      const row = document.createElement('div')
+      row.className = 'doc-pricing-line'
+      if (strong) row.dataset.total = ''
+      const name = document.createElement('span')
+      name.textContent = label
+      const amount = document.createElement('span')
+      amount.textContent = formatCentavos(value)
+      row.append(name, amount)
+      return row
+    })
+  )
+  if (!options.items.length) {
+    const note = document.createElement('p')
+    note.className = 'doc-pricing-note'
+    note.textContent = 'Type a unit price in a row to make it an item.'
+    container.append(note)
+  }
+}
+
+/**
+ * Tiptap's table view (column widths, the resize handles) with the table's width and position applied; a pricing
+ * table also shows a badge and its totals under it (outside the editable content).
+ */
 class FormTableView extends TableView {
+  totals: HTMLDivElement | null = null
+
   constructor(node: ProseMirrorNode, cellMinWidth: number, view?: EditorView, HTMLAttributes?: Record<string, unknown>) {
     super(node, cellMinWidth, view, HTMLAttributes)
     applyTableBox(this.dom, node)
+    if (node.attrs.pricing) {
+      this.dom.classList.add('doc-pricing')
+      const badge = document.createElement('span')
+      badge.className = 'doc-pricing-badge'
+      badge.contentEditable = 'false'
+      badge.textContent = `₱ Pricing table${(node.attrs.pricing as { required?: boolean }).required ? ' *' : ''}`
+      this.dom.prepend(badge)
+      this.totals = document.createElement('div')
+      this.totals.className = 'doc-pricing-totals'
+      this.totals.contentEditable = 'false'
+      this.dom.append(this.totals)
+      renderPricingTotals(this.totals, node)
+    }
   }
 
   update(node: ProseMirrorNode) {
     if (!super.update(node)) return false
     applyTableBox(this.dom, node)
+    if (this.totals) renderPricingTotals(this.totals, node)
     return true
   }
 }
+
+const jsonAttribute = (name: string) => ({
+  default: null,
+  parseHTML: (element: HTMLElement) => {
+    try {
+      const value = JSON.parse(element.getAttribute(name) ?? 'null')
+      return value && typeof value === 'object' ? value : null
+    } catch {
+      return null
+    }
+  },
+  renderHTML: (attributes: Record<string, unknown>, key: string) => (attributes[key] ? { [name]: JSON.stringify(attributes[key]) } : {}),
+})
 
 export const FormTable = Table.extend({
   addAttributes() {
@@ -623,11 +598,13 @@ export const FormTable = Table.extend({
         },
         renderHTML: (attributes) => (attributes.align ? { 'data-align': attributes.align } : {}),
       },
+      // A pricing table's settings (its field: key, label, who fills it…, and the tax line)
+      pricing: { ...jsonAttribute('data-pricing'), renderHTML: (attributes) => jsonAttribute('data-pricing').renderHTML(attributes, 'pricing') },
     }
   },
 }).configure({ resizable: true, lastColumnResizable: false, View: FormTableView })
 
-/** Rows with a least height (pt), set by dragging the line under the row. */
+/** Rows with a least height (pt), set by dragging the line under the row; a pricing table's rows carry their options. */
 export const FormTableRow = TableRow.extend({
   addAttributes() {
     return {
@@ -637,27 +614,123 @@ export const FormTableRow = TableRow.extend({
         parseHTML: (element) => Number.parseFloat((element as HTMLElement).getAttribute('data-height') ?? '') || null,
         renderHTML: (attributes) => (attributes.height ? { 'data-height': attributes.height, style: `height: ${pt(Number(attributes.height))}` } : {}),
       },
+      item: { ...jsonAttribute('data-item'), renderHTML: (attributes) => jsonAttribute('data-item').renderHTML(attributes, 'item') },
     }
   },
 })
 
-const cellBackground = {
+const cellAttributes = {
   background: {
     default: null,
     parseHTML: (element: HTMLElement) => normalizeColor(element.getAttribute('data-background')) ?? normalizeColor(element.style.backgroundColor),
     renderHTML: (attributes: Record<string, unknown>) => (attributes.background ? { 'data-background': attributes.background, style: `background-color: ${String(attributes.background)}` } : {}),
   },
+  // The column type of a pricing table (on its first row's cells)
+  role: {
+    default: null,
+    parseHTML: (element: HTMLElement) => {
+      const value = element.getAttribute('data-role')
+      return isPricingRole(value) ? value : null
+    },
+    renderHTML: (attributes: Record<string, unknown>) => (attributes.role ? { 'data-role': attributes.role } : {}),
+  },
 }
 
 export const FormTableCell = TableCell.extend({
   addAttributes() {
-    return { ...this.parent?.(), ...cellBackground }
+    return { ...this.parent?.(), ...cellAttributes }
   },
 })
 
 export const FormTableHeader = TableHeader.extend({
   addAttributes() {
-    return { ...this.parent?.(), ...cellBackground }
+    return { ...this.parent?.(), ...cellAttributes }
+  },
+})
+
+/**
+ * A transaction keeping the pricing tables right, or null when they are: every row under the first has its own item
+ * id (new and pasted rows get the next free one) and the cells of the Amount column show the counted amount (they
+ * are not typed: the server clears them and counts again).
+ */
+export function fixPricingTables(state: EditorState): Transaction | null {
+  const tr = state.tr
+  const tables: number[] = []
+  state.doc.descendants((node, pos) => {
+    if (node.type.name !== 'table') return true
+    if (node.attrs.pricing) tables.push(pos)
+    return false
+  })
+  if (!tables.length) return null
+
+  // Item ids (attribute changes only: positions stay)
+  for (const pos of tables) {
+    const table = state.doc.nodeAt(pos)
+    if (!table) continue
+    const taken = new Set<string>()
+    const missing: Array<{ offset: number; row: ProseMirrorNode }> = []
+    table.forEach((row, offset, index) => {
+      const item = row.attrs.item as { id?: unknown } | null
+      if (index === 0) {
+        if (item) tr.setNodeMarkup(pos + 1 + offset, undefined, { ...row.attrs, item: null })
+        return
+      }
+      if (item && typeof item.id === 'string' && ITEM_ID_PATTERN.test(item.id) && !taken.has(item.id)) taken.add(item.id)
+      else missing.push({ offset, row })
+    })
+    for (const { offset, row } of missing) {
+      const id = nextItemId(taken)
+      taken.add(id)
+      tr.setNodeMarkup(pos + 1 + offset, undefined, { ...row.attrs, item: { ...((row.attrs.item as object | null) ?? {}), id } })
+    }
+  }
+
+  // Amounts (every item counted as included, so optional items show theirs too)
+  const replacements: Array<{ from: number; to: number; node: ProseMirrorNode }> = []
+  for (const pos of tables) {
+    const table = tr.doc.nodeAt(pos)
+    if (!table) continue
+    const json = table.toJSON() as DocTable
+    const amountCol = pricingColumns(json).amount
+    if (amountCol === undefined) continue
+    const options = pricingOptionsOf(json)
+    const all = options.items.map((item) => ({ item: item.id, include: 'yes' }))
+    const lines = new Map(pricingTotals(options, all).lines.map((line) => [line.item.id, line]))
+    const map = TableMap.get(table)
+    for (let row = 1; row < map.height; row++) {
+      const rel = map.map[row * map.width + amountCol]
+      const rect = map.findCell(rel)
+      if (rect.top !== row || rect.left !== amountCol) continue
+      const cell = table.nodeAt(rel)
+      if (!cell) continue
+      const id = (table.child(row).attrs.item as { id?: string } | null)?.id
+      const line = id ? lines.get(id) : undefined
+      const text = line ? formatCentavos(line.net) : ''
+      const first = cell.firstChild
+      const attrs = first?.type.name === 'paragraph' ? { ...first.attrs, textAlign: first.attrs.textAlign ?? 'right' } : { textAlign: 'right' }
+      if (cell.textContent === text && cell.childCount === 1 && first?.attrs.textAlign === attrs.textAlign) continue
+      const paragraph = state.schema.nodes.paragraph.create(attrs, text ? state.schema.text(text) : null)
+      const start = pos + 1 + rel
+      replacements.push({ from: start + 1, to: start + cell.nodeSize - 1, node: paragraph })
+    }
+  }
+  for (const { from, to, node } of replacements.sort((a, b) => b.from - a.from)) tr.replaceWith(from, to, node)
+
+  return tr.docChanged ? tr : null
+}
+
+/** Keeps pricing tables' item ids unique and their amounts counted as the table changes. */
+export const PricingTables = Extension.create({
+  name: 'pricingTables',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('pricingTables'),
+        appendTransaction(transactions, _oldState, state) {
+          return transactions.some((transaction) => transaction.docChanged) ? fixPricingTables(state) : null
+        },
+      }),
+    ]
   },
 })
 
@@ -750,7 +823,7 @@ export function shiftIndent(editor: Editor, delta: number) {
 
 // ── Unique keys ─────────────────────────────────────────────────────────────
 
-export const KEYED_NODES = new Set(['field', 'longText', 'acknowledgement', 'signatureBlock', 'repeatingTable', 'pricingTable'])
+export const KEYED_NODES = new Set(['field', 'longText', 'acknowledgement', 'signatureBlock', 'repeatingTable'])
 
 function partsOf(type: string, key: string) {
   return type === 'signatureBlock' ? [key, `${key}_name`, `${key}_date`] : [key]
@@ -766,23 +839,35 @@ function floatingKeys(state: EditorState) {
  * A transaction giving every field a valid key no other field uses (a pasted or duplicated field gets the next free
  * key), or null when all keys are fine. Signature blocks reserve their _name and _date keys; free fields keep theirs.
  */
+/** The key of a field node, or of a pricing table (in its settings); null for anything else. */
+function fieldKeyOf(node: ProseMirrorNode): string | null {
+  if (KEYED_NODES.has(node.type.name)) return typeof node.attrs.key === 'string' ? node.attrs.key : ''
+  const pricing = node.type.name === 'table' ? (node.attrs.pricing as { key?: unknown } | null) : null
+  return pricing ? (typeof pricing.key === 'string' ? pricing.key : '') : null
+}
+
+function withFieldKey(node: ProseMirrorNode, key: string) {
+  return node.type.name === 'table' ? { ...node.attrs, pricing: { ...(node.attrs.pricing as object), key } } : { ...node.attrs, key }
+}
+
 export function fixFieldKeys(state: EditorState): Transaction | null {
   const reserved = floatingKeys(state)
   const all = new Set<string>(reserved)
   state.doc.descendants((node) => {
-    if (KEYED_NODES.has(node.type.name) && typeof node.attrs.key === 'string' && node.attrs.key) partsOf(node.type.name, node.attrs.key).forEach((part) => all.add(part))
+    const key = fieldKeyOf(node)
+    if (key) partsOf(node.type.name, key).forEach((part) => all.add(part))
   })
   const taken = new Set<string>(reserved)
   const tr = state.tr
   let changed = false
   state.doc.descendants((node, pos) => {
-    if (!KEYED_NODES.has(node.type.name)) return
-    let key = typeof node.attrs.key === 'string' ? node.attrs.key : ''
+    let key = fieldKeyOf(node)
+    if (key === null) return
     const invalid = !KEY_PATTERN.test(key) || key.startsWith('t_') || (node.type.name === 'signatureBlock' && key.length > SIGNATURE_KEY_MAX)
     if (invalid || partsOf(node.type.name, key).some((part) => taken.has(part))) {
       key = nextDocumentKey(new Set([...all, ...taken]))
       partsOf('signatureBlock', key).forEach((part) => all.add(part))
-      tr.setNodeMarkup(pos, undefined, { ...node.attrs, key })
+      tr.setNodeMarkup(pos, undefined, withFieldKey(node, key))
       changed = true
     }
     partsOf(node.type.name, key).forEach((part) => taken.add(part))
@@ -819,7 +904,6 @@ export const TOP_LEVEL_TYPES = [
   'acknowledgement',
   'signatureBlock',
   'repeatingTable',
-  'pricingTable',
   'notice',
   'horizontalRule',
   'pageBreak',
@@ -915,12 +999,12 @@ export function documentEditorExtensions() {
     AcknowledgementNode,
     SignatureBlockNode,
     RepeatingTableNode,
-    PricingTableNode,
     PageBreakNode,
     NoticeNode,
     ColumnsNode,
     ColumnNode,
     UniqueFieldKeys,
+    PricingTables,
     BlockIds,
     PaperStorage,
   ]

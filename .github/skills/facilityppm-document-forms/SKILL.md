@@ -65,12 +65,23 @@ number to `document-style.ts` and use it in all three. Expect "very close", not 
   `tr.setDocAttribute('floating', …)` (undo works); `FloatingLayer` measures blocks before zoom.
 - **Layouts:** a document without `attrs.layout` prints with `LEGACY_LAYOUT` (the sizes published forms always
   used); new documents carry a full layout. Don't change `LEGACY_LAYOUT` values: old PDFs would move.
+- **A pricing table is a table** (`table.attrs.pricing` = the field's settings and tax line), so every table command
+  works on it (rows, columns, merge, colours, sizing). Column types (`item`, `description`, `price`, `qty`,
+  `discount`, `amount`; others are text) sit on the first row's cells (`role`, each type once); every row below has
+  `attrs.item` (`{ id: 'i1'…, optional, selected, editableQty, minQty, maxQty }`). A row is an item when its price
+  cell holds a price (`parseAmountText()`: `₱1,500.00`, `PHP 1500`…); other rows (merged section headings, notes) have
+  no amount. `pricingRows()` / `pricingItemsOf()` / `pricingFieldOf()` in `lib/forms/document.ts` read it; the
+  parser clears the Amount column (amounts are counted, never stored) and needs a price column and one item.
+  `PricingTables` / `fixPricingTables()` in `nodes.tsx` number new rows and write the counted amounts into the
+  editor; `FormTableView` shows a badge and the totals under it. The earlier `pricingTable` block (items in its
+  attributes) is turned into the same table by `upgradeDocument()` in the parser, the editor and both renderers
+  (stored versions keep the old shape): keep that until no stored version has one.
 - **Pricing tables never trust the browser with money.** Items, prices, fixed quantities, discounts and the tax rate
-  live in the template (`pricingTable` → `FormField` type `pricing`); the answer is one row per item
-  `{ item, qty, include }`, and `cleanPricingValue()` (`lib/forms/pricing.ts`) keeps only a quantity for
-  `editableQty` items within their limits and `include` for `optional` ones. Totals are always recounted from the
-  pinned version with `pricingTotals()` (centavos, integers) — on screen, in the PDF and in `formatFormValue()`.
-  Pricing is document-only: `parseFormSchema()` (field lists) refuses the type.
+  live in the template (`FormField` type `pricing`); the answer is one row per item `{ item, qty, include }`, and
+  `cleanPricingValue()` (`lib/forms/pricing.ts`) keeps only a quantity for `editableQty` items within their limits
+  and `include` for `optional` ones. Totals are always recounted from the pinned version with `pricingTotals()`
+  (centavos, integers) — on screen, in the PDF and in `formatFormValue()`. Pricing is document-only:
+  `parseFormSchema()` (field lists) refuses the type.
 - **A signature switches between block and field** (`blockToFloat()` / `floatToText()` in `DocumentEditor.tsx`)
   under the same keys: the block's printed name and date become free fields `<key>_name` (prefill `member.name`) and
   `<key>_date` (prefill `today`), and fold back when it returns to a block, so answers keep their shape. The text
@@ -135,11 +146,12 @@ rules, and nothing else: `ensureFormFonts()` registers every catalog family. `ne
 `DocumentStudioClient` owns saving (autosave PATCH about 1.2 s after a change with `x-no-progress: 1`, Ctrl/Cmd+S,
 Publish and "PDF" save first, leaving asks); the PATCH route logs draft-only changes at most once per 30 minutes.
 `DocumentEditor` is the workspace: outline (with free fields), toolbar + table toolbar, page setup, the page at paper
-size with zoom (`editor.storage.paper`: `scale` for drag math, `openPricing` for the pricing dialog), `FloatingLayer`
+size with zoom (`editor.storage.paper.scale` for drag math), `FloatingLayer`
 (free fields, block handle with move / duplicate / delete menu, page-end guides), `TableHandles` (a table's width,
 position and row heights by dragging; a dashed outline previews, letting go is one undo step), palette (drag = free
 field, click or `/` = in the text; dropped on a table cell = in the cell), properties (with "Place freely" / "Put in
-the text", the "Signature block | Signature field" switch, and "Edit items…" for `PricingItemsDialog`).
+the text", the "Signature block | Signature field" switch; while the cursor is in a pricing table, `PricingProperties`:
+the column's type, the row's options, the table's settings and tax line).
 
 ## Not built (decide with the user before starting)
 

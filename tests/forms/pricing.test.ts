@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { cleanPricingValue, formatCentavos, formatQty, parsePricing, pricingChosen, pricingTotals, type PricingOptions } from '@/lib/forms/pricing'
+import {
+  cleanPricingValue,
+  formatCentavos,
+  formatQty,
+  parseAmountText,
+  parsePricing,
+  pricingChosen,
+  pricingItemOf,
+  pricingTotals,
+  typedQty,
+  withPricingAnswer,
+  type PricingOptions,
+} from '@/lib/forms/pricing'
 import { validateFormData, type FormSchema } from '@/lib/forms/schema'
 
 /** The fees of PRICING_DOCUMENT (tests/forms/fixtures.ts). */
@@ -85,6 +97,27 @@ describe('pricing tables (D38)', () => {
     })
     expect(parsePricing({ items: [] })).toEqual({ error: 'Add at least one item.' })
     expect(parsePricing({ items: Array.from({ length: 51 }, () => ({ name: 'x', price: 1, qty: 1 })) })).toMatchObject({ error: expect.stringContaining('50') })
+  })
+
+  it('reads prices, quantities and percents as typed in a cell, and makes a row with a price an item', () => {
+    expect(['₱1,500.00', 'PHP 1500', '1500', ' 2 ', '10%', '0'].map(parseAmountText)).toEqual([1500, 1500, 1500, 2, 10, 0])
+    expect(['', 'free', '1.2.3', '-5', '₱'].map(parseAmountText)).toEqual([undefined, undefined, undefined, undefined, undefined])
+    const row = { options: { id: 'i1', editableQty: true as const, maxQty: 5 }, name: 'Hours', description: 'On site', price: '₱250.50', qty: '9', discount: '10%' }
+    // The starting quantity is held within the limits; no discount without the column
+    expect(pricingItemOf(row, false)).toEqual({ id: 'i1', name: 'Hours', description: 'On site', price: 250.5, qty: 5, editableQty: true, maxQty: 5 })
+    expect(pricingItemOf({ ...row, qty: '' }, true)).toMatchObject({ qty: 1, discount: 10 })
+    expect(pricingItemOf({ ...row, price: 'Call us' }, true)).toBeNull()
+  })
+
+  it('changes one item of an answer, keeping what was typed for the others', () => {
+    const typed = [{ item: 'i2', qty: '3.' }]
+    expect(withPricingAnswer(FEES, typed, 'i3', { include: 'yes' })).toEqual([
+      { item: 'i1', qty: '1', include: 'yes' },
+      { item: 'i2', qty: '3.', include: 'yes' },
+      { item: 'i3', qty: '1', include: 'yes' },
+    ])
+    expect(typedQty(FEES, typed, 'i2')).toBe('3.')
+    expect(typedQty(FEES, undefined, 'i2')).toBe('2')
   })
 
   it('formats pesos and quantities the same everywhere', () => {

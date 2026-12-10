@@ -10,6 +10,7 @@ import {
   tableColumnWidths,
   tableSlots,
   tokenKey,
+  upgradeDocument,
   type FormDocument,
 } from '@/lib/forms/document'
 import { DEFAULT_LAYOUT, LEGACY_LAYOUT, layoutOf, normalizeColor, normalizeFontFamily, parseFontSize } from '@/lib/forms/document-style'
@@ -23,6 +24,8 @@ function parse(value: unknown = SAMPLE_DOCUMENT) {
   if (!result.ok) throw new Error(result.error)
   return result
 }
+
+const cellOf = (text: string) => ({ type: 'tableCell', content: [{ type: 'paragraph', ...(text ? { content: [{ type: 'text', text }] } : {}) }] })
 
 describe('parseFormDocument', () => {
   it('keeps every supported block and drops the trailing empty paragraph', () => {
@@ -342,25 +345,98 @@ describe('sized tables and pricing tables (D38)', () => {
     const { fields } = parse(PRICING_DOCUMENT)
     expect(fields.map((field) => `${field.key}:${field.type}`)).toEqual(['valid_until:date', 'fees:pricing', 'approval:signature', 'approval_name:text', 'approval_date:date'])
     const fees = fields.find((field) => field.key === 'fees')
-    expect(fees).toMatchObject({ label: 'Fees', required: true, discount: true, tax: { label: 'VAT', rate: 12 } })
-    expect(fees).not.toHaveProperty('id')
+    expect(fees).toEqual({
+      key: 'fees',
+      label: 'Fees',
+      required: true,
+      type: 'pricing',
+      // Rows with a price are items (the section heading is not); typed prices, quantities and percents are read
+      items: [
+        { id: 'i1', name: 'Permit fee', description: 'Processing of the permit', price: 1500, qty: 1 },
+        { id: 'i2', name: 'Security guard (per hour)', price: 250.5, qty: 2, discount: 10, editableQty: true, minQty: 1, maxQty: 12 },
+        { id: 'i3', name: 'Cleaning', price: 800, qty: 1, optional: true },
+      ],
+      discount: true,
+      tax: { label: 'VAT', rate: 12 },
+    })
     // The parts keep the shape a signature block gives them
     expect(fields.find((field) => field.key === 'approval_name')).toMatchObject({ prefill: 'member.name', required: true })
     expect(fields.find((field) => field.key === 'approval_date')).toMatchObject({ prefill: 'today', required: true })
   })
 
-  it('refuses a pricing table without items or with a key in use', () => {
-    const pricing = (attrs: Record<string, unknown>) => parseFormDocument({ type: 'doc', content: [{ type: 'pricingTable', attrs: { key: 'fees', label: 'Fees', ...attrs } }] })
-    expect(pricing({ items: [] })).toMatchObject({ ok: false, error: expect.stringContaining('Fees') })
-    expect(pricing({ items: [{ name: 'Fee', price: 10, qty: 1 }] })).toMatchObject({ ok: true })
+  it('keeps a pricing table as a table: column types on the first row, row options, amounts counted not stored', () => {
+    type Table = Extract<FormDocument['content'][number], { type: 'table' }>
+    const table = parse(PRICING_DOCUMENT).document.content.find((block): block is Table => block.type === 'table' && Boolean(block.attrs?.pricing))!
+    expect(table.attrs).toEqual({ id: 'bprice', pricing: { key: 'fees', label: 'Fees', required: true, tax: { label: 'VAT', rate: 12 } } })
+    expect(table.content[0].content.map((cell) => cell.attrs?.role)).toEqual(['item', 'price', 'qty', 'discount', 'amount'])
+    expect(table.content[3].attrs).toEqual({ item: { id: 'i2', editableQty: true, minQty: 1, maxQty: 12 } })
+    // The merged, coloured section row stays as written
+    expect(table.content[1].content[0].attrs).toEqual({ colspan: 5, background: '#f3f4f6' })
+    // The typed amount is cleared (its alignment stays)
+    expect(table.content[2].content[4].content).toEqual([{ type: 'paragraph', attrs: { textAlign: 'right' } }])
+
+    const pricingTable = (rows: unknown[], pricing: Record<string, unknown> = { key: 'fees', label: 'Fees' }) => parseFormDocument({ type: 'doc', content: [{ type: 'table', attrs: { pricing }, content: rows }] })
+    const header = { type: 'tableRow', content: [{ type: 'tableHeader', attrs: { role: 'item' }, content: [{ type: 'paragraph' }] }, { type: 'tableHeader', attrs: { role: 'price' }, content: [{ type: 'paragraph' }] }, { type: 'tableHeader', attrs: { role: 'price' }, content: [{ type: 'paragraph' }] }] }
+    const row = (attrs: unknown, name: string, price: string) => ({ type: 'tableRow', attrs, content: [cellOf(name), cellOf(price), cellOf('')] })
+    const result = pricingTable([header, row({ item: { id: 'i4' } }, 'A', '10'), row({ item: { id: 'i4' } }, 'B', 'PHP 20'), row(null, 'C', '₱30.5'), row({ item: { id: 'x', optional: 'yes', editableQty: true, minQty: 9, maxQty: 3 } }, 'D', 'free')])
+    if (!result.ok) throw new Error(result.error)
+    const parsed = result.document.content[0] as Table
+    // A type is used once (the second unit price column is plain text); ids are unique, new rows get the next free one
+    expect(parsed.content[0].content.map((cell) => cell.attrs?.role)).toEqual(['item', 'price', undefined])
+    expect(parsed.content.slice(1).map((entry) => entry.attrs?.item)).toEqual([{ id: 'i4' }, { id: 'i1' }, { id: 'i2' }, { id: 'i3', editableQty: true, minQty: 3, maxQty: 9 }])
+    expect(result.fields[0]).toMatchObject({ type: 'pricing', items: [{ id: 'i4', name: 'A', price: 10 }, { id: 'i1', name: 'B', price: 20 }, { id: 'i2', name: 'C', price: 30.5 }] })
+    // An ordinary table keeps no pricing attributes
+    const plain = parse({ type: 'doc', content: [{ type: 'table', content: [header, row({ item: { id: 'i1' } }, 'A', '10')] }, { type: 'paragraph', content: [{ type: 'field', attrs: { key: 'a', label: 'A' } }] }] }).document.content[0] as Table
+    expect(plain.content[0].content[0]).not.toHaveProperty('attrs')
+    expect(plain.content[1]).not.toHaveProperty('attrs')
+  })
+
+  it('refuses a pricing table without a unit price column, without items, or with a key in use', () => {
+    const header = (roles: string[]) => ({ type: 'tableRow', content: roles.map((role) => ({ type: 'tableHeader', attrs: { role }, content: [{ type: 'paragraph' }] })) })
+    const item = { type: 'tableRow', content: [cellOf('Fee'), cellOf('10')] }
+    const pricing = (rows: unknown[]) => parseFormDocument({ type: 'doc', content: [{ type: 'table', attrs: { pricing: { key: 'fees', label: 'Fees' } }, content: rows }] })
+    expect(pricing([header(['item', 'qty']), item])).toMatchObject({ ok: false, error: expect.stringContaining('unit price') })
+    expect(pricing([header(['item', 'price'])])).toMatchObject({ ok: false, error: expect.stringContaining('Fees') })
+    expect(pricing([header(['item', 'price']), { type: 'tableRow', content: [cellOf('Note'), cellOf('ask us')] }])).toMatchObject({ ok: false })
+    expect(pricing([header(['item', 'price']), item])).toMatchObject({ ok: true })
     const clash = parseFormDocument({
       type: 'doc',
       content: [
         { type: 'paragraph', content: [{ type: 'field', attrs: { key: 'fees', label: 'Fees' } }] },
-        { type: 'pricingTable', attrs: { key: 'fees', label: 'Fees', items: [{ name: 'Fee', price: 10, qty: 1 }] } },
+        { type: 'table', attrs: { pricing: { key: 'fees', label: 'Fees' } }, content: [header(['item', 'price']), item] },
       ],
     })
     expect(clash).toMatchObject({ ok: false })
+  })
+
+  it('turns a pricing block saved before pricing tables were tables into the same pricing table', () => {
+    const old = {
+      type: 'doc',
+      content: [
+        {
+          type: 'pricingTable',
+          attrs: {
+            id: 'bold',
+            key: 'fees',
+            label: 'Fees',
+            required: true,
+            discount: true,
+            tax: { label: 'VAT', rate: 12 },
+            items: [
+              { id: 'i1', name: 'Permit fee', description: 'Processing', price: 1500, qty: 1 },
+              { id: 'i2', name: 'Guard', price: 250.5, qty: 2, discount: 10, editableQty: true, minQty: 1, maxQty: 12 },
+              { id: 'i3', name: 'Cleaning', price: 800, qty: 1, optional: true },
+            ],
+          },
+        },
+      ],
+    }
+    const upgraded = upgradeDocument(old)
+    expect(upgraded.content[0]).toMatchObject({ type: 'table', attrs: { id: 'bold', pricing: { key: 'fees', label: 'Fees', required: true, tax: { label: 'VAT', rate: 12 } } } })
+    // The same field (key, items with their ids, discount, tax): answers given to the old block still fit
+    expect(parse(old).fields).toEqual([{ key: 'fees', label: 'Fees', required: true, type: 'pricing', items: old.content[0].attrs.items, discount: true, tax: { label: 'VAT', rate: 12 } }])
+    // Documents without one are returned as they are
+    expect(upgradeDocument(SAMPLE_DOCUMENT)).toBe(SAMPLE_DOCUMENT)
   })
 
   it('keeps pricing tables out of field-list forms', () => {
@@ -370,7 +446,8 @@ describe('sized tables and pricing tables (D38)', () => {
   it('converts a pricing field of a field list back to a pricing table', () => {
     const { fields } = parse(PRICING_DOCUMENT)
     const document = documentFromFields({ fields })
-    expect(document.content.find((block) => block.type === 'pricingTable')).toMatchObject({ attrs: { key: 'fees', discount: true, tax: { label: 'VAT', rate: 12 } } })
+    const table = document.content.find((block) => block.type === 'table' && block.attrs?.pricing)
+    expect(table).toMatchObject({ attrs: { pricing: { key: 'fees', label: 'Fees', tax: { label: 'VAT', rate: 12 } } } })
     expect(parse(document).fields.find((field) => field.key === 'fees')).toEqual(fields.find((field) => field.key === 'fees'))
   })
 })

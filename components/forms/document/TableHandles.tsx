@@ -78,7 +78,10 @@ export default function TableHandles({ editor, box, scale, disabled }: Props) {
       if (node.type.name !== 'table') return true
       const wrapper = editor.view.nodeDOM(pos)
       if (!(wrapper instanceof HTMLElement)) return false
-      const rect = wrapper.getBoundingClientRect()
+      // The wrapper gives the width (a pricing table's also holds its totals); the table gives the height
+      const wrapperRect = wrapper.getBoundingClientRect()
+      const tableRect = (wrapper.querySelector('table') ?? wrapper).getBoundingClientRect()
+      const rect = { left: wrapperRect.left, width: wrapperRect.width, top: tableRect.top, height: tableRect.height }
       const parent = wrapper.parentElement
       const parentRect = parent?.getBoundingClientRect() ?? rect
       const rows: RowBox[] = []

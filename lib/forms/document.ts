@@ -9,7 +9,24 @@ import {
   type PrefillBinding,
 } from './schema'
 import { PREFILL_LABELS } from './builder'
-import { parsePricing, type PricingOptions } from './pricing'
+import {
+  ITEM_ID_PATTERN,
+  PRICING_LIMITS,
+  formatCentavos,
+  formatQty,
+  isPricingRole,
+  nextItemId,
+  parsePricing,
+  parseRowOptions,
+  parseTax,
+  pricingItemOf,
+  type PricingItem,
+  type PricingOptions,
+  type PricingRole,
+  type PricingRowOptions,
+  type PricingRowText,
+  type PricingTax,
+} from './pricing'
 import {
   DEFAULT_LAYOUT,
   FLOATING_LIMITS,
@@ -147,25 +164,31 @@ export interface DocList {
 
 export interface DocTableCell {
   type: 'tableCell' | 'tableHeader'
-  /** `background`: `#rrggbb`. */
-  attrs?: { colspan?: number; rowspan?: number; colwidth?: number[]; background?: string }
+  /** `background`: `#rrggbb`; `role`: the column type of a pricing table (on its first row's cells only). */
+  attrs?: { colspan?: number; rowspan?: number; colwidth?: number[]; background?: string; role?: PricingRole }
   content: Array<DocParagraph | DocList>
 }
 
 export interface DocTableRow {
   type: 'tableRow'
-  /** `height`: the row's least height in pt (taller when its text needs it). */
-  attrs?: { height?: number }
+  /** `height`: the row's least height in pt (taller when its text needs it); `item`: a pricing table row's options. */
+  attrs?: { height?: number; item?: PricingRowOptions }
   content: DocTableCell[]
+}
+
+/** A pricing table's settings: the field it is (key, label, who fills it…) and its tax line. */
+export interface DocPricing extends FieldCommon {
+  tax?: PricingTax
 }
 
 export interface DocTable {
   type: 'table'
   /**
    * `borders: 'none'` hides the grid (all borders is the default); `width`: percent of the line (100, the default,
-   * is left out); `align`: where a narrower table sits (left is the default).
+   * is left out); `align`: where a narrower table sits (left is the default); `pricing`: the table is a pricing
+   * table (lib/forms/pricing.ts): its first row names the columns and gives their types, the rows below are items.
    */
-  attrs?: DocBlockId & { borders?: 'none'; width?: number; align?: 'center' | 'right' }
+  attrs?: DocBlockId & { borders?: 'none'; width?: number; align?: 'center' | 'right'; pricing?: DocPricing }
   content: DocTableRow[]
 }
 
@@ -200,12 +223,6 @@ export interface DocRepeatingTable {
       /** Rows printed on the PDF (empty rows are lines to fill by hand). */
       pdfRows: number
     }
-}
-
-/** A pricing table (lib/forms/pricing.ts): items and prices set here; the answer holds quantities and choices. */
-export interface DocPricingTable {
-  type: 'pricingTable'
-  attrs: FieldCommon & DocBlockId & PricingOptions
 }
 
 export interface DocNotice {
@@ -279,7 +296,6 @@ export type DocFlowBlock =
   | DocAcknowledgement
   | DocSignatureBlock
   | DocRepeatingTable
-  | DocPricingTable
   | DocNotice
   | DocHorizontalRule
 export type DocBlock = DocFlowBlock | DocColumns | DocPageBreak
@@ -486,6 +502,157 @@ export function tableColumnWidths(table: DocTable): number[] {
   return widths.map((width) => (width > 0 ? width : fallback))
 }
 
+// ── Pricing tables ──────────────────────────────────────────────────────────
+
+/** The column of each type in a pricing table (from its first row; a merged cell gives its first column). */
+export function pricingColumns(table: DocTable): Partial<Record<PricingRole, number>> {
+  const columns: Partial<Record<PricingRole, number>> = {}
+  for (const slot of tableSlots(table)[0] ?? []) {
+    const role = slot.cell.attrs?.role
+    if (slot.first && isPricingRole(role) && columns[role] === undefined) columns[role] = slot.col
+  }
+  return columns
+}
+
+/** The plain text of a cell (paragraphs and list items on their own lines; fields and tokens left out). */
+export function cellPlainText(cell: { content?: unknown } | undefined): string {
+  const lines: string[] = []
+  const inline = (nodes: unknown) =>
+    (Array.isArray(nodes) ? nodes : [])
+      .map((node) => (isObject(node) ? (node.type === 'text' && typeof node.text === 'string' ? node.text : node.type === 'hardBreak' ? '\n' : '') : ''))
+      .join('')
+  const visit = (nodes: unknown) => {
+    for (const node of Array.isArray(nodes) ? nodes : []) {
+      if (!isObject(node)) continue
+      if (node.type === 'paragraph' || node.type === 'heading') lines.push(inline(node.content))
+      else visit(node.content)
+    }
+  }
+  visit(cell?.content)
+  return lines.join('\n').trim()
+}
+
+/**
+ * The rows of a pricing table below its first row, with their options and the text of each typed column. Without
+ * a description column, the lines under an item's name are its description.
+ */
+export function pricingRows(table: DocTable): Array<PricingRowText & { row: number }> {
+  const columns = pricingColumns(table)
+  const slots = tableSlots(table)
+  return table.content.flatMap((row, index) => {
+    const options = row.attrs?.item
+    if (index === 0 || !options || typeof options.id !== 'string') return []
+    const textAt = (role: PricingRole) => {
+      const col = columns[role]
+      const slot = col === undefined ? undefined : slots[index]?.find((entry) => entry.first && entry.col === col)
+      return slot ? cellPlainText(slot.cell) : ''
+    }
+    const [name = '', ...rest] = textAt('item').split('\n')
+    return [{ row: index, options, name, description: columns.description !== undefined ? textAt('description') : rest.join('\n').trim(), price: textAt('price'), qty: textAt('qty'), discount: textAt('discount') }]
+  })
+}
+
+/** The items of a pricing table: its rows with a unit price, in order (other rows are headings or notes). */
+export function pricingItemsOf(table: DocTable): PricingItem[] {
+  const discount = pricingColumns(table).discount !== undefined
+  return pricingRows(table).flatMap((row) => {
+    const item = pricingItemOf(row, discount)
+    return item ? [item] : []
+  })
+}
+
+/** What a pricing table counts with: its items, whether it has a discount column, and its tax line. */
+export function pricingOptionsOf(table: DocTable): PricingOptions {
+  const tax = table.attrs?.pricing?.tax
+  return { items: pricingItemsOf(table), ...(pricingColumns(table).discount !== undefined ? { discount: true as const } : {}), ...(tax ? { tax } : {}) }
+}
+
+/** The form field a pricing table is. */
+export function pricingFieldOf(table: DocTable): FormField {
+  const { tax: _tax, ...base } = table.attrs?.pricing ?? { key: '', label: 'Pricing' }
+  return { ...base, type: 'pricing', ...pricingOptionsOf(table) }
+}
+
+/** Column headings of a new pricing table. */
+export const PRICING_HEADINGS: Record<PricingRole, string> = { item: 'Item', description: 'Description', price: 'Unit price', qty: 'Qty', discount: 'Discount', amount: 'Amount' }
+/** Columns whose cells are right-aligned in a new pricing table. */
+const NUMERIC_ROLES = new Set<PricingRole>(['price', 'qty', 'discount', 'amount'])
+/** Starting column widths of a new pricing table (proportions; the item gets the most room). */
+const PRICING_WIDTHS: Record<PricingRole, number> = { item: 200, description: 150, price: 95, qty: 55, discount: 70, amount: 105 }
+
+/**
+ * A pricing table holding these items: a first row naming the columns (item, description when an item has one,
+ * unit price, quantity, discount when asked, amount), then a row per item. Used for new pricing tables and when a
+ * field list becomes a document.
+ */
+export function pricingTableNode(pricing: DocPricing, options: PricingOptions): DocTable {
+  const roles: PricingRole[] = ['item', ...(options.items.some((item) => item.description) ? (['description'] as const) : []), 'price', 'qty', ...(options.discount ? (['discount'] as const) : []), 'amount']
+  const cellOf = (role: PricingRole, value: string, header = false): DocTableCell => ({
+    type: header ? 'tableHeader' : 'tableCell',
+    ...(header ? { attrs: { role, colwidth: [PRICING_WIDTHS[role]] } } : {}),
+    content: [{ type: 'paragraph', ...(NUMERIC_ROLES.has(role) ? { attrs: { textAlign: 'right' as const } } : {}), ...(value ? { content: [{ type: 'text' as const, text: value }] } : {}) }],
+  })
+  const textOfItem = (role: PricingRole, item: PricingItem) => {
+    switch (role) {
+      case 'item':
+        return item.name
+      case 'description':
+        return item.description ?? ''
+      case 'price':
+        return formatCentavos(Math.round(item.price * 100))
+      case 'qty':
+        return formatQty(item.qty)
+      case 'discount':
+        return item.discount ? `${formatQty(item.discount)}%` : ''
+      default:
+        return ''
+    }
+  }
+  const rows: DocTableRow[] = [
+    { type: 'tableRow', content: roles.map((role) => cellOf(role, PRICING_HEADINGS[role], true)) },
+    ...options.items.map((item): DocTableRow => {
+      const { id, optional, selected, editableQty, minQty, maxQty } = item
+      const rowOptions = parseRowOptions({ optional, selected, editableQty, minQty, maxQty }, id)
+      return { type: 'tableRow', attrs: { item: rowOptions }, content: roles.map((role) => cellOf(role, textOfItem(role, item))) }
+    }),
+  ]
+  return { type: 'table', attrs: { pricing: { ...pricing, ...(options.tax ? { tax: options.tax } : {}) } }, content: rows }
+}
+
+/**
+ * A document from before pricing tables became tables (the `pricingTable` block of 2026-12-10, items in its
+ * attributes) with each such block replaced by the same pricing table as a table: same key, settings, item ids and
+ * tax, so answers given to it still fit. Applied when a document is parsed, opened in the editor or rendered (stored
+ * versions keep the old shape).
+ */
+export function upgradeDocument<T>(document: T): T {
+  let changed = false
+  const visit = (node: unknown): unknown => {
+    if (!isObject(node)) return node
+    if (node.type === 'pricingTable') {
+      changed = true
+      const attrs = isObject(node.attrs) ? node.attrs : {}
+      const parsed = parsePricing({ items: attrs.items, discount: attrs.discount, tax: attrs.tax })
+      if ('error' in parsed) return { type: 'paragraph' }
+      const settings = {
+        key: typeof attrs.key === 'string' ? attrs.key : '',
+        label: typeof attrs.label === 'string' && attrs.label ? attrs.label : 'Pricing',
+        ...(typeof attrs.help === 'string' && attrs.help ? { help: attrs.help } : {}),
+        ...(attrs.required === true ? { required: true } : {}),
+        ...(isObject(attrs.requiredIf) ? { requiredIf: attrs.requiredIf as Condition } : {}),
+        ...(attrs.filledBy === 'staff' ? { filledBy: 'staff' as const } : {}),
+      }
+      const table = pricingTableNode(settings, parsed.options)
+      return typeof attrs.id === 'string' ? { ...table, attrs: { ...table.attrs, id: attrs.id } } : table
+    }
+    if (!Array.isArray(node.content)) return node
+    const content = node.content.map(visit)
+    return changed ? { ...node, content } : node
+  }
+  const upgraded = visit(document)
+  return (changed ? upgraded : document) as T
+}
+
 export interface DocumentParseOptions {
   /** Returns the stored URL of an allowed image (the template's own uploads), or null to drop the image. */
   normalizeImage?: (src: string) => string | null
@@ -498,8 +665,9 @@ export type DocumentParseResult = { ok: true; document: FormDocument; fields: Fo
  * are dropped, images outside the template's own uploads are removed. Fails on malformed fields (bad or repeated
  * keys), unknown structure the form cannot work without, or size limits.
  */
-export function parseFormDocument(value: unknown, options: DocumentParseOptions = {}): DocumentParseResult {
-  if (!isObject(value) || value.type !== 'doc') return { ok: false, error: 'The document is not valid.' }
+export function parseFormDocument(input: unknown, options: DocumentParseOptions = {}): DocumentParseResult {
+  if (!isObject(input) || input.type !== 'doc') return { ok: false, error: 'The document is not valid.' }
+  const value = upgradeDocument(input)
 
   let nodes = 0
   let characters = 0
@@ -699,32 +867,61 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
   }
 
   function table(node: Record<string, unknown>, depth: number): DocTable | null {
+    const attrs = isObject(node.attrs) ? node.attrs : {}
+    // A pricing table is a field: its key is claimed before the fields inside its cells
+    const pricingRaw = isObject(attrs.pricing) ? attrs.pricing : null
+    const pricingBase = pricingRaw ? common(pricingRaw) : null
+    if (pricingBase) claim(pricingBase.key, pricingBase.label)
     const rows: DocTableRow[] = []
     const rawRows = (Array.isArray(node.content) ? node.content : []).filter((row): row is Record<string, unknown> => isObject(row) && row.type === 'tableRow')
+    // Item ids of a pricing table's rows: kept when valid and not repeated, else the next free one
+    const itemIds = new Set<string>()
+    const rawIds = rawRows.map((row, index) => {
+      const id = index > 0 && isObject(row.attrs) && isObject(row.attrs.item) ? row.attrs.item.id : undefined
+      if (typeof id !== 'string' || !ITEM_ID_PATTERN.test(id) || itemIds.has(id)) return null
+      itemIds.add(id)
+      return id
+    })
+    const roles = new Set<PricingRole>()
     for (const [rowIndex, row] of rawRows.entries()) {
       count()
-      const rowHeight = isObject(row.attrs) ? numberIn(row.attrs.height, TABLE_SIZE.rowHeight.min, TABLE_SIZE.rowHeight.max) : undefined
+      const rowAttrs = isObject(row.attrs) ? row.attrs : {}
+      const rowHeight = numberIn(rowAttrs.height, TABLE_SIZE.rowHeight.min, TABLE_SIZE.rowHeight.max)
+      let item: PricingRowOptions | undefined
+      if (pricingBase && rowIndex > 0) {
+        let id = rawIds[rowIndex]
+        if (!id) {
+          id = nextItemId(itemIds)
+          itemIds.add(id)
+        }
+        item = parseRowOptions(rowAttrs.item, id)
+      }
       const cells: DocTableCell[] = []
       for (const cell of Array.isArray(row.content) ? row.content : []) {
         if (!isObject(cell) || (cell.type !== 'tableCell' && cell.type !== 'tableHeader')) continue
         count()
-        const attrs = isObject(cell.attrs) ? cell.attrs : {}
-        const colspan = Number.isInteger(attrs.colspan) ? Math.min(DOCUMENT_LIMITS.colspan, Math.max(1, attrs.colspan as number)) : 1
+        const cellAttrs = isObject(cell.attrs) ? cell.attrs : {}
+        const colspan = Number.isInteger(cellAttrs.colspan) ? Math.min(DOCUMENT_LIMITS.colspan, Math.max(1, cellAttrs.colspan as number)) : 1
         // A merged cell never reaches past the last row
-        const rowspan = Number.isInteger(attrs.rowspan) ? Math.min(rawRows.length - rowIndex, DOCUMENT_LIMITS.tableRows, Math.max(1, attrs.rowspan as number)) : 1
-        const colwidth = Array.isArray(attrs.colwidth)
-          ? attrs.colwidth.filter((width): width is number => typeof width === 'number' && Number.isFinite(width) && width > 0).map((width) => Math.min(2000, Math.round(width)))
+        const rowspan = Number.isInteger(cellAttrs.rowspan) ? Math.min(rawRows.length - rowIndex, DOCUMENT_LIMITS.tableRows, Math.max(1, cellAttrs.rowspan as number)) : 1
+        const colwidth = Array.isArray(cellAttrs.colwidth)
+          ? cellAttrs.colwidth.filter((width): width is number => typeof width === 'number' && Number.isFinite(width) && width > 0).map((width) => Math.min(2000, Math.round(width)))
           : []
-        const background = normalizeColor(attrs.background)
+        const background = normalizeColor(cellAttrs.background)
+        // A pricing table's column types are on its first row (each type once)
+        const role = pricingBase && rowIndex === 0 && isPricingRole(cellAttrs.role) && !roles.has(cellAttrs.role) ? cellAttrs.role : null
+        if (role) roles.add(role)
         const kept = {
           ...(colspan > 1 ? { colspan } : {}),
           ...(rowspan > 1 ? { rowspan } : {}),
           ...(colwidth.length ? { colwidth } : {}),
           ...(background ? { background } : {}),
+          ...(role ? { role } : {}),
         }
         cells.push({ type: cell.type, ...(Object.keys(kept).length ? { attrs: kept } : {}), content: cellContent(cell.content, depth + 2) })
       }
-      rows.push({ type: 'tableRow', ...(rowHeight !== undefined ? { attrs: { height: rowHeight } } : {}), content: cells })
+      const keptRow = { ...(rowHeight !== undefined ? { height: rowHeight } : {}), ...(item ? { item } : {}) }
+      rows.push({ type: 'tableRow', ...(Object.keys(keptRow).length ? { attrs: keptRow } : {}), content: cells })
     }
     // Rows whose cells are all covered by merged cells above are kept (they are part of the grid); empty tables go
     if (!rows.some((row) => row.content.length)) return null
@@ -735,7 +932,6 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
     rows.forEach((row, index) => {
       for (let missing = grid.columns - grid.covered[index]; missing > 0; missing--) row.content.push({ type: 'tableCell', content: [{ type: 'paragraph' }] })
     })
-    const attrs = isObject(node.attrs) ? node.attrs : {}
     // A narrower table keeps its width and position; full width (the default) is left out
     const width = numberIn(attrs.width, TABLE_SIZE.width.min, TABLE_SIZE.width.max, 1)
     const narrow = width !== undefined && width < TABLE_SIZE.width.max
@@ -745,7 +941,26 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
       ...(narrow ? { width } : {}),
       ...(narrow && align ? { align } : {}),
     }
-    return { type: 'table', ...(Object.keys(kept).length ? { attrs: kept } : {}), content: rows }
+    const parsed: DocTable = { type: 'table', ...(Object.keys(kept).length ? { attrs: kept } : {}), content: rows }
+    if (pricingBase) {
+      const tax = parseTax(pricingRaw?.tax)
+      parsed.attrs = { ...parsed.attrs, pricing: { ...pricingBase, ...(tax ? { tax } : {}) } }
+      const columns = pricingColumns(parsed)
+      if (columns.price === undefined) throw new DocumentError(`${pricingBase.label}: choose the column that holds the unit price (Column type in the properties).`)
+      // Amounts are always counted (on screen and in the PDF), never stored
+      if (columns.amount !== undefined) {
+        const slots = tableSlots(parsed)
+        slots.forEach((row, index) => {
+          if (index === 0) return
+          const slot = row.find((entry) => entry.first && entry.col === columns.amount)
+          if (slot) slot.cell.content = [{ type: 'paragraph', ...(slot.cell.content[0]?.type === 'paragraph' && slot.cell.content[0].attrs ? { attrs: slot.cell.content[0].attrs } : {}) }]
+        })
+      }
+      const items = pricingItemsOf(parsed)
+      if (items.length === 0) throw new DocumentError(`${pricingBase.label}: add at least one item with a unit price.`)
+      if (items.length > PRICING_LIMITS.items) throw new DocumentError(`${pricingBase.label}: a pricing table can have at most ${PRICING_LIMITS.items} items.`)
+    }
+    return parsed
   }
 
   function flowBlock(node: Record<string, unknown>, depth: number): DocFlowBlock | DocFlowBlock[] | null {
@@ -808,13 +1023,6 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
         const maxRows = Number.isInteger(attrs.maxRows) ? Math.min(SCHEMA_LIMITS.rows, Math.max(1, attrs.maxRows as number)) : 10
         const pdfRows = Number.isInteger(attrs.pdfRows) ? Math.min(maxRows, Math.max(1, attrs.pdfRows as number)) : Math.min(maxRows, 5)
         return { type: 'repeatingTable', attrs: { ...base, columns, maxRows, pdfRows } }
-      }
-      case 'pricingTable': {
-        const base = common(attrs)
-        claim(base.key, base.label)
-        const parsed = parsePricing(attrs)
-        if ('error' in parsed) throw new DocumentError(`${base.label}: ${parsed.error}`)
-        return { type: 'pricingTable', attrs: { ...base, ...parsed.options } }
       }
       case 'notice': {
         const content = textBlocks(node.content, depth + 1)
@@ -1070,11 +1278,9 @@ export function extractDocumentFields(document: FormDocument): FormField[] {
         })
         break
       }
-      case 'pricingTable': {
-        const { id: _id, ...field } = node.attrs
-        fields.push({ ...field, type: 'pricing' })
+      case 'table':
+        if (node.attrs?.pricing) fields.push(pricingFieldOf(node))
         break
-      }
     }
   }
   for (const block of document.content) {
@@ -1093,6 +1299,8 @@ export function documentKeys(document: { content?: unknown; attrs?: unknown }) {
   const visit = (node: unknown) => {
     if (!isObject(node)) return
     const attrs = isObject(node.attrs) ? node.attrs : {}
+    // A pricing table's key is in its settings
+    if (isObject(attrs.pricing) && typeof attrs.pricing.key === 'string' && attrs.pricing.key) keys.add(attrs.pricing.key)
     if (typeof attrs.key === 'string' && attrs.key) {
       keys.add(attrs.key)
       if (node.type === 'signatureBlock') {
@@ -1167,7 +1375,7 @@ export function documentFromFields(schema: Pick<FormSchema, 'fields'>): FormDocu
         if (field.key.length <= SIGNATURE_KEY_MAX) content.push({ type: 'signatureBlock', attrs: { ...base, withName: false, withDate: false } })
         break
       case 'pricing':
-        content.push({ type: 'pricingTable', attrs: { ...base, items: field.items, ...(field.discount ? { discount: true } : {}), ...(field.tax ? { tax: field.tax } : {}) } })
+        content.push(pricingTableNode(base, { items: field.items, ...(field.discount ? { discount: true as const } : {}), ...(field.tax ? { tax: field.tax } : {}) }))
         break
       default: {
         const attrs: InlineFieldAttrs = {

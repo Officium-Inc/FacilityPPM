@@ -252,16 +252,11 @@ export function cellLineHeight(layout: DocumentLayout) {
 export const NOTICE = { background: '#f3f4f6', border: 3, borderColor: '#9ca3af', paddingY: 6, paddingX: 8, after: 8 }
 
 /**
- * Pricing tables as printed (pt): the label, the relative column widths, the box column for optional items, the
- * description under an item's name, and the totals block (its share of the line).
+ * Pricing tables (a table with column types): the totals block under the table (its share of the table's width;
+ * the screen's `.doc-pricing-totals` rule matches), the box before an optional item (pt) and the colour of rows left
+ * out.
  */
-export const PRICING = {
-  labelSize: 8.5,
-  columns: { item: 5, price: 2, qty: 1.2, discount: 1.2, amount: 2 },
-  box: 16,
-  descriptionColor: '#4b5563',
-  totalsWidth: '45%',
-}
+export const PRICING = { totalsWidth: '45%', box: 8, excludedColor: '#9ca3af' }
 
 /** The font amounts print in: the document's, except Caladea, which has no peso sign (Tinos, also a serif, does). */
 export function moneyFont(font: FontFamily): FontFamily {

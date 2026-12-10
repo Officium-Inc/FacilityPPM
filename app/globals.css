@@ -92,6 +92,13 @@ body {
 /* Field blocks in the editor are drawn at their printed size: their labels are not text paragraphs */
 .doc-paper [data-node-view-wrapper] p { min-height: 0; }
 .doc-paper table[data-borders='none'] td, .doc-paper table[data-borders='none'] th { border-color: transparent; }
+/* Pricing tables: the totals under the table (counted, like the PDF's: lib/forms/document-style.ts PRICING) */
+.doc-paper .doc-pricing-totals { width: 45%; margin: -4pt 0 8pt auto; font-size: var(--doc-cell-size, 10.5pt); line-height: 1.2; }
+.doc-paper .doc-pricing-line { display: flex; padding: 1.5pt 4pt; color: #374151; }
+.doc-paper .doc-pricing-line > span:first-child { flex: 1; text-align: right; }
+.doc-paper .doc-pricing-line > span:last-child { width: 50%; margin-left: 6pt; text-align: right; font-variant-numeric: tabular-nums; }
+.doc-paper .doc-pricing-line[data-total] { border-top: 0.75pt solid #111827; margin-top: 1pt; font-weight: 700; color: #111827; }
+.doc-paper .doc-pricing-note { margin: 2pt 0 0; font-size: 8pt; color: #b91c1c; text-align: right; }
 .doc-paper .doc-notice { background: #f3f4f6; border-left: 3pt solid #9ca3af; padding: 6pt 8pt; margin: 0 0 8pt; }
 .doc-paper .doc-notice > :last-child { margin-bottom: 0; }
 .doc-paper .doc-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 20pt; margin: 0 0 4pt; }
@@ -109,6 +116,8 @@ body {
 .doc-editor .ProseMirror.resize-cursor { cursor: col-resize; }
 .doc-editor .ProseMirror table[data-borders='none'] td, .doc-editor .ProseMirror table[data-borders='none'] th { outline: 1px dashed #d1d5db; outline-offset: -1px; }
 .doc-editor .ProseMirror .doc-column { outline: 1px dashed #e5e7eb; outline-offset: 2px; }
+.doc-editor .ProseMirror .doc-pricing { position: relative; outline: 1px dashed #86efac; outline-offset: 3px; }
+.doc-editor .ProseMirror .doc-pricing-badge { position: absolute; top: -12px; right: 0; z-index: 1; padding: 0 4px; border-radius: 4px; background: #dcfce7; color: #166534; font: 600 10px/16px Arimo, Arial, sans-serif; user-select: none; pointer-events: none; }
 .doc-editor .ProseMirror hr.ProseMirror-selectednode { border-top-color: #16a34a; }
 /* A whole paragraph, list or table selected (e.g. by the block handle); node views draw their own selection */
 .doc-editor .ProseMirror > .ProseMirror-selectednode:not(.react-renderer):not(hr) { outline: 2px solid #16a34a; outline-offset: 2px; }
