@@ -60,10 +60,36 @@ export interface ToolbarState {
   inTable: boolean
   cellBackground: string | null
   tableBorders: boolean
+  /** The table's width in percent of the line (null: full width) and its position. */
+  tableWidth: number | null
+  tableAlign: 'left' | 'center' | 'right'
+  /** Whether a row of the table has a height of its own. */
+  tableRowHeights: boolean
   canMerge: boolean
   canSplit: boolean
   canUndo: boolean
   canRedo: boolean
+}
+
+/** The table the cursor is in (the innermost), with its position. */
+export function currentTable(editor: Editor) {
+  const { $from } = editor.state.selection
+  for (let depth = $from.depth; depth > 0; depth--) {
+    const node = $from.node(depth)
+    if (node.type.name === 'table') return { node, pos: $from.before(depth) }
+  }
+  return null
+}
+
+/** Clears the heights of a table's rows (they take the height their text needs). */
+function autoRowHeights(editor: Editor) {
+  const table = currentTable(editor)
+  if (!table) return
+  const tr = editor.state.tr
+  table.node.forEach((row, offset) => {
+    if (row.attrs.height) tr.setNodeMarkup(table.pos + 1 + offset, undefined, { ...row.attrs, height: null })
+  })
+  if (tr.docChanged) editor.view.dispatch(tr)
 }
 
 /** The toolbar state of the current selection. */
@@ -75,6 +101,11 @@ export function toolbarState(editor: Editor): ToolbarState {
   const highlight = editor.isActive('highlight') ? (editor.getAttributes('highlight').color as string | null) ?? HIGHLIGHT_COLORS[0] : null
   const cell = editor.isActive('tableHeader') ? editor.getAttributes('tableHeader') : editor.getAttributes('tableCell')
   const align = (formatted && typeof parent.attrs.textAlign === 'string' ? parent.attrs.textAlign : 'left') as DocAlign
+  const table = currentTable(editor)
+  let rowHeights = false
+  table?.node.forEach((row) => {
+    if (row.attrs.height) rowHeights = true
+  })
   return {
     marks: {
       bold: editor.isActive('bold'),
@@ -101,6 +132,9 @@ export function toolbarState(editor: Editor): ToolbarState {
     inTable: editor.isActive('table'),
     cellBackground: typeof cell.background === 'string' ? cell.background : null,
     tableBorders: editor.getAttributes('table').borders !== 'none',
+    tableWidth: typeof table?.node.attrs.width === 'number' && table.node.attrs.width < 100 ? table.node.attrs.width : null,
+    tableAlign: table?.node.attrs.align === 'center' || table?.node.attrs.align === 'right' ? table.node.attrs.align : 'left',
+    tableRowHeights: rowHeights,
     canMerge: editor.can().mergeCells(),
     canSplit: editor.can().splitCell(),
     canUndo: editor.can().undo(),
@@ -521,6 +555,30 @@ export function TableToolbar({ editor, state, disabled }: { editor: Editor; stat
         )}
       </ToolbarMenu>
       {action(state.tableBorders ? 'Hide borders' : 'Show borders', () => chain().updateAttributes('table', { borders: state.tableBorders ? 'none' : null }).run())}
+      <ToolbarDivider />
+      <span className="text-gray-400" title="Drag the table's edge or corner to resize it, or the line under a row to change its height">
+        {state.tableWidth ? `${state.tableWidth}% wide` : 'Full width'}
+      </span>
+      {(
+        [
+          ['left', 'Left', AlignLeft],
+          ['center', 'Centre', AlignCenter],
+          ['right', 'Right', AlignRight],
+        ] as const
+      ).map(([value, label, Icon]) => (
+        <ToolbarButton
+          key={value}
+          label={`Table on the ${value === 'center' ? 'centre' : value}${state.tableWidth ? '' : ' (make it narrower first)'}`}
+          active={Boolean(state.tableWidth) && state.tableAlign === value}
+          disabled={disabled || !state.tableWidth}
+          onClick={() => chain().updateAttributes('table', { align: value === 'left' ? null : value }).run()}
+        >
+          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="sr-only">{label}</span>
+        </ToolbarButton>
+      ))}
+      {action('Full width', () => chain().updateAttributes('table', { width: null, align: null }).run(), { disabled: !state.tableWidth })}
+      {action('Auto row heights', () => autoRowHeights(editor), { disabled: !state.tableRowHeights })}
       <ToolbarDivider />
       {action('Delete row', () => chain().deleteRow().run(), { danger: true })}
       {action('Delete column', () => chain().deleteColumn().run(), { danger: true })}

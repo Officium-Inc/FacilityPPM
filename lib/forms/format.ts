@@ -1,3 +1,4 @@
+import { formatCentavos, pricingTotals } from './pricing'
 import type { FormField, FormValue } from './schema'
 
 /** Display formatting of form values (PDFs, review pages). Pure, client-safe. */
@@ -53,6 +54,8 @@ export function formatFormValue(field: FormField, value: FormValue | undefined):
       return value ? 'Signed' : ''
     case 'table':
       return Array.isArray(value) ? `${value.length} row${value.length === 1 ? '' : 's'}` : ''
+    case 'pricing':
+      return `Total ${formatCentavos(pricingTotals(field, value).total)}`
     default:
       return typeof value === 'string' ? value : ''
   }

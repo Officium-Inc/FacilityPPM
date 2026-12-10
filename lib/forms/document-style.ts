@@ -239,6 +239,8 @@ export const LIST = { indent: 4, nested: 12, marker: 16, itemGap: 2, after: 6 }
 
 /** Tables: cell padding, minimum row height, border, space after; cell text is half a point smaller. */
 export const TABLE = { padding: 4, minHeight: 18, border: 0.75, after: 8, headerBackground: '#f3f4f6', borderColor: '#111827' }
+/** A table's width (percent of the line) and a row's least height (pt), set by dragging its edges in the editor. */
+export const TABLE_SIZE = { width: { min: 10, max: 100 }, rowHeight: { min: 8, max: 600 } } as const
 export function cellFontSize(layout: DocumentLayout) {
   return Math.max(FONT_SIZE_LIMITS.min, layout.fontSize - 0.5)
 }
@@ -248,6 +250,23 @@ export function cellLineHeight(layout: DocumentLayout) {
 }
 
 export const NOTICE = { background: '#f3f4f6', border: 3, borderColor: '#9ca3af', paddingY: 6, paddingX: 8, after: 8 }
+
+/**
+ * Pricing tables as printed (pt): the label, the relative column widths, the box column for optional items, the
+ * description under an item's name, and the totals block (its share of the line).
+ */
+export const PRICING = {
+  labelSize: 8.5,
+  columns: { item: 5, price: 2, qty: 1.2, discount: 1.2, amount: 2 },
+  box: 16,
+  descriptionColor: '#4b5563',
+  totalsWidth: '45%',
+}
+
+/** The font amounts print in: the document's, except Caladea, which has no peso sign (Tinos, also a serif, does). */
+export function moneyFont(font: FontFamily): FontFamily {
+  return font === 'Caladea' ? 'Tinos' : font
+}
 export const BLOCK_AFTER = 8
 
 /** Widths of in-line fields (pt). */

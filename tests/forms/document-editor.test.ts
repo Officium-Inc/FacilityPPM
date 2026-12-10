@@ -3,7 +3,7 @@ import { getSchema } from '@tiptap/react'
 import { EditorState } from '@tiptap/pm/state'
 import { documentEditorExtensions, fixBlockIds, fixFieldKeys } from '@/components/forms/document/nodes'
 import { parseFormDocument, starterDocument } from '@/lib/forms/document'
-import { IMAGE_OK, RICH_DOCUMENT, SAMPLE_DOCUMENT } from './fixtures'
+import { IMAGE_OK, PRICING_DOCUMENT, RICH_DOCUMENT, SAMPLE_DOCUMENT } from './fixtures'
 
 /** The editor's schema, built without a browser (no node views involved). */
 const schema = getSchema(documentEditorExtensions())
@@ -17,7 +17,7 @@ function parsed(value: unknown) {
 
 describe('document editor schema (D38)', () => {
   it('loads every document the server accepts, and gives it back unchanged', () => {
-    for (const source of [SAMPLE_DOCUMENT, starterDocument('Move-in Request'), RICH_DOCUMENT]) {
+    for (const source of [SAMPLE_DOCUMENT, starterDocument('Move-in Request'), RICH_DOCUMENT, PRICING_DOCUMENT]) {
       const { document, fields } = parsed(source)
       const node = schema.nodeFromJSON(document)
       node.check()

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseTemplateSchema } from '@/lib/forms/document'
 import { renderFormPdfBuffer } from '@/lib/forms/pdf'
 import { validateFormData } from '@/lib/forms/schema'
-import { IMAGE_OK, META, RICH_DOCUMENT, SAMPLE_DOCUMENT, SIGNATURE } from './fixtures'
+import { IMAGE_OK, META, PRICING_DOCUMENT, RICH_DOCUMENT, SAMPLE_DOCUMENT, SIGNATURE } from './fixtures'
 
 const BRANDING = { corporation: 'Example Condominium Corporation', addressLine: '1 Example Street, Taguig', contactLine: 'Tel. 8123 4567' }
 
@@ -91,6 +91,22 @@ describe('document form PDFs (D38)', () => {
       expect(text).toMatch(/\/BaseFont \/[A-Z]{6}\+Carlito-Regular/)
       // The title is a heading (bold) in Tinos
       expect(text).toMatch(/\/BaseFont \/[A-Z]{6}\+Tinos-Bold/)
+    }
+  }, 30_000)
+
+  it('prints a sized table and a pricing table, with amounts in a font that has the peso sign', async () => {
+    const schema = schemaOf({ size: 'A4' }, PRICING_DOCUMENT)
+    const answers = { fees: [{ item: 'i2', qty: '4' }, { item: 'i3', include: 'yes' }], approval: SIGNATURE, approval_name: 'Ana Santos', approval_date: '2026-12-10' }
+    const { data, errors } = validateFormData(schema, answers, { mode: 'submit', actor: 'tenant' })
+    expect(errors).toEqual({})
+    for (const blank of [false, true]) {
+      const buffer = await renderFormPdfBuffer({ schema, values: blank ? {} : data, branding: BRANDING, logo: null, blank, meta: { ...META, title: 'Quotation', controlNo: '0043' } })
+      const text = buffer.toString('latin1')
+      expect(buffer.subarray(0, 5).toString()).toBe('%PDF-')
+      expect(pageCount(buffer)).toBe(1)
+      // The document is in Caladea; amounts (₱) are in Tinos, the total in bold
+      expect(text).toMatch(/\/BaseFont \/[A-Z]{6}\+Caladea-Regular/)
+      expect(text).toMatch(/\/BaseFont \/[A-Z]{6}\+Tinos-Regular/)
     }
   }, 30_000)
 })

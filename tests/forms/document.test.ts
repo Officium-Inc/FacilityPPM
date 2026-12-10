@@ -14,7 +14,7 @@ import {
 } from '@/lib/forms/document'
 import { DEFAULT_LAYOUT, LEGACY_LAYOUT, layoutOf, normalizeColor, normalizeFontFamily, parseFontSize } from '@/lib/forms/document-style'
 import { parseFormSchema, validateFormData } from '@/lib/forms/schema'
-import { IMAGE_OK, RICH_DOCUMENT, SAMPLE_DOCUMENT, SIGNATURE } from './fixtures'
+import { IMAGE_OK, PRICING_DOCUMENT, RICH_DOCUMENT, SAMPLE_DOCUMENT, SIGNATURE } from './fixtures'
 
 const allowImages = { normalizeImage: (src: string) => (src === IMAGE_OK ? src : null) }
 
@@ -310,6 +310,68 @@ describe('Word-like formatting (D38)', () => {
     expect(document.content.map((block) => (block.attrs as { id?: string } | undefined)?.id)).toEqual(['b1', undefined, undefined, 'b2'])
     // Ids belong to top-level blocks only
     expect((document.content[3] as Extract<FormDocument['content'][number], { type: 'notice' }>).content[0]).toEqual({ type: 'paragraph', content: [{ type: 'text', text: 'nested' }] })
+  })
+})
+
+describe('sized tables and pricing tables (D38)', () => {
+  type Block = FormDocument['content'][number]
+  const tableOf = (attrs: Record<string, unknown>, rowAttrs?: Record<string, unknown>) =>
+    parse({
+      type: 'doc',
+      content: [
+        { type: 'table', attrs, content: [{ type: 'tableRow', ...(rowAttrs ? { attrs: rowAttrs } : {}), content: [{ type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'field', attrs: { key: 'a', label: 'A' } }] }] }] }] },
+      ],
+    }).document.content[0] as Extract<Block, { type: 'table' }>
+
+  it('keeps a narrower table with its position, and row heights, cleaned', () => {
+    const table = parse(PRICING_DOCUMENT).document.content.find((block): block is Extract<Block, { type: 'table' }> => block.type === 'table')!
+    expect(table.attrs).toEqual({ id: 'bterms', width: 60, align: 'center' })
+    expect(table.content[0].attrs).toEqual({ height: 30 })
+    expect(table.content[1]).not.toHaveProperty('attrs')
+    // Full width is the default (left out, with its position); limits are kept
+    expect(tableOf({ width: 100, align: 'center' })).not.toHaveProperty('attrs')
+    expect(tableOf({ align: 'right' })).not.toHaveProperty('attrs')
+    expect(tableOf({ width: 3, align: 'middle' }).attrs).toEqual({ width: 10 })
+    expect(tableOf({ width: 72.6, align: 'right' }).attrs).toEqual({ width: 73, align: 'right' })
+    expect(tableOf({}, { height: 2 }).content[0].attrs).toEqual({ height: 8 })
+    expect(tableOf({}, { height: 'tall' }).content[0]).not.toHaveProperty('attrs')
+    expect(tableOf({}, { height: 24.3 }).content[0].attrs).toEqual({ height: 24.5 })
+  })
+
+  it('extracts a pricing table as one field, and a free signature with its printed name and date', () => {
+    const { fields } = parse(PRICING_DOCUMENT)
+    expect(fields.map((field) => `${field.key}:${field.type}`)).toEqual(['valid_until:date', 'fees:pricing', 'approval:signature', 'approval_name:text', 'approval_date:date'])
+    const fees = fields.find((field) => field.key === 'fees')
+    expect(fees).toMatchObject({ label: 'Fees', required: true, discount: true, tax: { label: 'VAT', rate: 12 } })
+    expect(fees).not.toHaveProperty('id')
+    // The parts keep the shape a signature block gives them
+    expect(fields.find((field) => field.key === 'approval_name')).toMatchObject({ prefill: 'member.name', required: true })
+    expect(fields.find((field) => field.key === 'approval_date')).toMatchObject({ prefill: 'today', required: true })
+  })
+
+  it('refuses a pricing table without items or with a key in use', () => {
+    const pricing = (attrs: Record<string, unknown>) => parseFormDocument({ type: 'doc', content: [{ type: 'pricingTable', attrs: { key: 'fees', label: 'Fees', ...attrs } }] })
+    expect(pricing({ items: [] })).toMatchObject({ ok: false, error: expect.stringContaining('Fees') })
+    expect(pricing({ items: [{ name: 'Fee', price: 10, qty: 1 }] })).toMatchObject({ ok: true })
+    const clash = parseFormDocument({
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'field', attrs: { key: 'fees', label: 'Fees' } }] },
+        { type: 'pricingTable', attrs: { key: 'fees', label: 'Fees', items: [{ name: 'Fee', price: 10, qty: 1 }] } },
+      ],
+    })
+    expect(clash).toMatchObject({ ok: false })
+  })
+
+  it('keeps pricing tables out of field-list forms', () => {
+    expect(parseFormSchema({ fields: [{ key: 'fees', type: 'pricing', label: 'Fees', items: [{ id: 'i1', name: 'Fee', price: 1, qty: 1 }] }] })).toEqual({ error: 'Unknown field type.' })
+  })
+
+  it('converts a pricing field of a field list back to a pricing table', () => {
+    const { fields } = parse(PRICING_DOCUMENT)
+    const document = documentFromFields({ fields })
+    expect(document.content.find((block) => block.type === 'pricingTable')).toMatchObject({ attrs: { key: 'fees', discount: true, tax: { label: 'VAT', rate: 12 } } })
+    expect(parse(document).fields.find((field) => field.key === 'fees')).toEqual(fields.find((field) => field.key === 'fees'))
   })
 })
 

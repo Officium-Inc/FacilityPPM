@@ -23,6 +23,7 @@ import {
   Minus,
   Move,
   PenLine,
+  Receipt,
   Rows3,
   ScissorsLineDashed,
   SlidersHorizontal,
@@ -35,15 +36,18 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import { PREFILL_LABELS, type BuilderPage } from '@/lib/forms/builder'
-import { FLOATING_LABELS, INLINE_FIELD_KINDS, INLINE_FIELD_LABELS, documentKeys, nextDocumentKey, type FloatingKind, type InlineFieldKind } from '@/lib/forms/document'
-import { FLOATING_SIZES, LEGACY_LAYOUT, PX_PER_PT, footerBottom, hasHeaderText, headerTop, paperPt, paperVars, pt, type DocumentLayout } from '@/lib/forms/document-style'
+import { FLOATING_LABELS, INLINE_FIELD_KINDS, INLINE_FIELD_LABELS, SIGNATURE_KEY_MAX, documentKeys, nextDocumentKey, signatureKeys, type FloatingKind, type InlineFieldKind } from '@/lib/forms/document'
+import { FLOATING_SIZES, INDENT_STEP, LEGACY_LAYOUT, PX_PER_PT, footerBottom, hasHeaderText, headerTop, paperPt, paperVars, pt, type DocumentLayout } from '@/lib/forms/document-style'
+import { SAMPLE_PRICING, type PricingItem, type PricingOptions } from '@/lib/forms/pricing'
 import { PREFILL_BINDINGS, type PrefillBinding } from '@/lib/forms/schema'
 import { cn } from '@/lib/utils'
 import FieldProperties, { type ConditionTarget, type SelectedNode } from './FieldProperties'
 import FloatingLayer, { type FloatingApi, type FloatingItem } from './FloatingLayer'
 import { DocumentToolbar, TableToolbar, toolbarState } from './DocumentToolbar'
 import { PageSetupMenu } from './PageSetupMenu'
-import { KEYED_NODES, documentEditorExtensions, fixBlockIds } from './nodes'
+import TableHandles from './TableHandles'
+import { KEYED_NODES, documentEditorExtensions, fixBlockIds, newBlockId, paperSettings, pricingOptionsOf } from './nodes'
+import PricingItemsDialog from './PricingItemsDialog'
 import { HeaderFooterLine, PageLetterhead, type DocumentLetterhead } from './PaperPage'
 
 /**
@@ -177,6 +181,15 @@ const INSERT_ITEMS: InsertItem[] = [
     hint: 'Block',
     run: (editor) => insertAndSelect(editor, { type: 'repeatingTable', attrs: { key: newKey(editor), label: 'Items', columns: [{ label: 'Description', type: 'text', required: true }, { label: 'Quantity', type: 'number' }], maxRows: 10, pdfRows: 5 } }),
   },
+  {
+    id: 'pricingTable',
+    label: 'Pricing table',
+    group: 'Fields',
+    icon: Receipt,
+    keywords: 'pricing price quote quotation fee cost total vat tax discount',
+    hint: 'Block',
+    run: (editor) => insertAndSelect(editor, { type: 'pricingTable', attrs: { key: newKey(editor), label: 'Pricing', items: SAMPLE_PRICING.items, tax: SAMPLE_PRICING.tax ?? null } }),
+  },
   { id: 'token', label: 'Merge field', group: 'Fields', icon: Braces, keywords: 'merge company name auto prefill', hint: 'In text', run: (editor) => insertToken(editor, 'company.name') },
   { id: 'controlNo', label: 'Control number', group: 'Fields', icon: Ticket, keywords: 'control number serial', hint: 'In text', run: (editor) => insertAndSelect(editor, { type: 'controlNo' }) },
   { id: 'h1', label: 'Title', group: 'Text', icon: Heading1, keywords: 'title heading h1', run: (editor) => editor.chain().focus().toggleHeading({ level: 1 }).run() },
@@ -256,6 +269,7 @@ const OUTLINE_DETAIL: Record<string, string> = {
   acknowledgement: 'Acknowledgement',
   signatureBlock: 'Signature',
   repeatingTable: 'Repeating table',
+  pricingTable: 'Pricing table',
   token: 'Merge field',
   controlNo: 'Control number',
 }
@@ -276,6 +290,13 @@ function inTableCell(editor: Editor, pos: number) {
 function sizeOf(kind: FloatingKind) {
   return FLOATING_SIZES[kind]
 }
+
+/** Field blocks that can be lifted off the text as free fields. */
+const BLOCK_TO_FREE = new Set(['signatureBlock', 'acknowledgement', 'longText'])
+
+const round1 = (value: number) => Math.round(value * 2) / 2
+
+const NO_ITEMS: PricingItem[] = []
 
 export default function DocumentEditor({ value, onChange, onUploadImage, disabled, page, onPageChange, letterhead, formName = 'Form' }: Props) {
   const fileInput = useRef<HTMLInputElement>(null)
@@ -349,9 +370,42 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
   // The zoom, for node views that resize by dragging (images)
   useEffect(() => {
     if (!editor) return
-    const storage = (editor.storage as unknown as { paper?: { scale: number } }).paper
+    const storage = paperSettings(editor)
     if (storage) storage.scale = scale
   }, [editor, scale])
+
+  // A pricing table's items open in a dialog (double-click on the table, or "Edit items" in its properties)
+  const [pricing, setPricing] = useState<{ pos: number; options: PricingOptions } | null>(null)
+  const openPricing = useCallback(
+    (pos: number) => {
+      if (!editor || disabled) return
+      const node = editor.state.doc.nodeAt(pos)
+      if (node?.type.name !== 'pricingTable') return
+      editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)))
+      setPricing({ pos, options: pricingOptionsOf(node.attrs) })
+    },
+    [disabled, editor]
+  )
+  useEffect(() => {
+    if (!editor) return
+    const storage = paperSettings(editor)
+    if (!storage) return
+    storage.openPricing = openPricing
+    return () => {
+      storage.openPricing = null
+    }
+  }, [editor, openPricing])
+
+  function savePricing(items: PricingItem[]) {
+    if (!editor || !pricing) return
+    const node = editor.state.doc.nodeAt(pricing.pos)
+    if (node?.type.name === 'pricingTable') {
+      const tr = editor.state.tr.setNodeMarkup(pricing.pos, undefined, { ...node.attrs, items })
+      tr.setSelection(NodeSelection.create(tr.doc, pricing.pos))
+      editor.view.dispatch(tr)
+    }
+    setPricing(null)
+  }
 
   // Fit the page to the available width; follow the page's height as the document grows
   useEffect(() => {
@@ -495,7 +549,7 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
     if (!editor || selectionKey === null) return []
     const list: ConditionTarget[] = []
     editor.state.doc.descendants((node) => {
-      if (!KEYED_NODES.has(node.type.name) || node.type.name === 'signatureBlock' || node.type.name === 'repeatingTable') return
+      if (!KEYED_NODES.has(node.type.name) || node.type.name === 'signatureBlock' || node.type.name === 'repeatingTable' || node.type.name === 'pricingTable') return
       const kind = node.attrs.kind === 'yes_no' ? 'yes_no' : node.attrs.kind === 'select' ? 'select' : 'other'
       list.push({ key: String(node.attrs.key), label: String(node.attrs.label || node.attrs.key), kind, options: Array.isArray(node.attrs.options) ? node.attrs.options : [] })
     })
@@ -552,6 +606,91 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
     editor.commands.focus()
   }
 
+  /**
+   * A field block lifted off the text and placed freely where it was (one undo step). The text keeps the block's
+   * room as empty lines (an acknowledgement keeps its statement, a long text its label), so nothing moves under the
+   * new boxes. A signature block becomes a signature field, with its printed name and date as free fields under the
+   * same keys, so its answers keep their shape.
+   */
+  function blockToFloat() {
+    const layer = layerRef.current
+    if (!editor || !view?.selected || !layer || !BLOCK_TO_FREE.has(view.selected.name)) return
+    const { pos, name } = view.selected
+    const { state } = editor
+    const node = state.doc.nodeAt(pos)
+    const dom = editor.view.nodeDOM(pos)
+    if (!node || !(dom instanceof HTMLElement)) return
+    const rect = dom.getBoundingClientRect()
+    const origin = layer.point(rect.left, rect.top)
+    const corner = layer.point(rect.right, rect.bottom)
+    if (!origin || !corner) return
+    const attrs = node.attrs
+    const common: Record<string, unknown> = { key: attrs.key, label: attrs.label }
+    if (attrs.required === true) common.required = true
+    if (attrs.filledBy === 'staff') common.filledBy = 'staff'
+    if (attrs.help) common.help = attrs.help
+    if (attrs.requiredIf) common.requiredIf = attrs.requiredIf
+    const staff = attrs.filledBy === 'staff'
+    const { schema } = state
+    const lineHeight = layout.fontSize * layout.lineHeight + layout.paragraphAfter
+    const linesFor = (height: number) => Math.min(12, Math.max(1, Math.ceil(height / lineHeight)))
+
+    // Boxes relative to the block's top-left, and what stays in the text
+    const boxes: Array<Omit<FloatingItem, 'anchor'>> = []
+    let first: (id: string | null) => ReturnType<typeof schema.nodes.paragraph.create>
+    let spacers = 0
+    if (name === 'signatureBlock') {
+      const size = sizeOf('signature')
+      const parts = signatureKeys(String(attrs.key))
+      boxes.push({ x: 0, y: 0, w: size.w, h: size.h, kind: 'signature', attrs: common })
+      let height = size.h
+      if (attrs.withName !== false) {
+        const text = sizeOf('text')
+        boxes.push({ x: 0, y: size.h + 4, w: size.w, h: text.h, kind: 'text', attrs: { ...common, key: parts.name, label: `${String(attrs.label)} — printed name`, ...(staff ? {} : { prefill: 'member.name' }) } })
+        height += 4 + text.h
+      }
+      if (attrs.withDate === true) {
+        // On the printed name's line (or level with the box's bottom), to the right
+        const date = sizeOf('date')
+        const y = attrs.withName !== false ? size.h + 4 : size.h - date.h
+        boxes.push({ x: size.w + 24, y, w: date.w, h: date.h, kind: 'date', attrs: { ...common, key: parts.date, label: `${String(attrs.label)} — date`, ...(staff ? {} : { prefill: 'today' }) } })
+      }
+      first = (id) => schema.nodes.paragraph.create(id ? { id } : null)
+      spacers = linesFor(height + 4) - 1
+    } else if (name === 'acknowledgement') {
+      // The statement stays as text, indented; the box sits in the indent, on the first line
+      const size = sizeOf('checkbox')
+      const statement = String(attrs.statement || attrs.label)
+      boxes.push({ x: INDENT_STEP - size.w - 4, y: Math.max(0, round1((layout.fontSize * layout.lineHeight - size.h) / 2)), w: size.w, h: size.h, kind: 'checkbox', attrs: { ...common, statement } })
+      const content = statement.split('\n').flatMap((line, index) => [...(index ? [schema.nodes.hardBreak.create()] : []), ...(line ? [schema.text(line)] : [])])
+      first = (id) => schema.nodes.paragraph.create({ ...(id ? { id } : {}), indent: 1 }, content)
+    } else {
+      // Long text: the label stays as a bold line, the box takes the block's width under it
+      const lines = Math.min(12, Math.max(2, Number(attrs.lines) || 3))
+      const height = lines * 15
+      boxes.push({ x: 0, y: round1(lineHeight), w: Math.max(sizeOf('longText').w, round1(corner.x - origin.x)), h: height, kind: 'longText', attrs: { ...common, ...(attrs.prefill && !staff ? { prefill: attrs.prefill } : {}) } })
+      first = (id) => schema.nodes.paragraph.create(id ? { id } : null, schema.text(String(attrs.label || 'Details'), [schema.marks.bold.create()]))
+      spacers = linesFor(height + 4)
+    }
+
+    // Pinned to the new first line when the block is at the top level, else to the block that holds it
+    const topLevel = state.doc.resolve(pos).depth === 0
+    const taken = new Set<string>()
+    state.doc.forEach((child) => {
+      if (typeof child.attrs.id === 'string') taken.add(child.attrs.id)
+    })
+    const id = topLevel ? newBlockId(taken) : null
+    const located = topLevel ? { anchor: id as string, x: origin.x, y: 0 } : layer.locate(rect.left, rect.top)
+    if (!located) return
+    const replacement = [first(id), ...Array.from({ length: spacers }, () => schema.nodes.paragraph.create())]
+    const added: FloatingItem[] = boxes.map((item) => ({ ...item, anchor: located.anchor, x: round1(located.x + item.x), y: round1(located.y + item.y) }))
+    const tr = state.tr.replaceWith(pos, pos + node.nodeSize, replacement)
+    tr.setDocAttribute('floating', [...((state.doc.attrs.floating ?? []) as FloatingItem[]), ...added])
+    tr.setSelection(Selection.near(tr.doc.resolve(Math.min(pos + 1, tr.doc.content.size))))
+    editor.view.dispatch(tr.scrollIntoView())
+    setSelectedFloating(String(attrs.key))
+  }
+
   /** A free field back into the text: at the end of its block (a checkbox, signature or long text as a block after it). */
   function floatToText() {
     if (!editor || !floatingItem) return
@@ -564,10 +703,17 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
     }
     if (!found) return
     const { kind, attrs, h } = floatingItem
+    if (kind === 'signature' && String(attrs.key).length > SIGNATURE_KEY_MAX) return
     const common = { key: attrs.key, label: attrs.label, required: attrs.required === true, filledBy: attrs.filledBy ?? 'tenant', help: attrs.help ?? null, requiredIf: attrs.requiredIf ?? null }
+    // A signature takes its printed name and date back from the free fields under its keys
+    const parts = kind === 'signature' ? signatureKeys(String(attrs.key)) : null
+    const items = (state.doc.attrs.floating ?? []) as FloatingItem[]
+    const withName = Boolean(parts && items.some((item) => item.attrs.key === parts.name && item.kind === 'text'))
+    const withDate = Boolean(parts && items.some((item) => item.attrs.key === parts.date && item.kind === 'date'))
+    const removed = new Set([selectedFloating, ...(withName && parts ? [parts.name] : []), ...(withDate && parts ? [parts.date] : [])])
     const tr = state.tr.setDocAttribute(
       'floating',
-      ((state.doc.attrs.floating ?? []) as FloatingItem[]).filter((item) => String(item.attrs.key) !== selectedFloating)
+      items.filter((item) => !removed.has(String(item.attrs.key)))
     )
     const after = found.offset + found.node.nodeSize
     const schema = state.schema
@@ -595,7 +741,7 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
         kind === 'checkbox'
           ? schema.nodes.acknowledgement.create({ ...common, statement: attrs.statement || attrs.label })
           : kind === 'signature'
-            ? schema.nodes.signatureBlock.create({ ...common, withName: false, withDate: false })
+            ? schema.nodes.signatureBlock.create({ ...common, withName, withDate })
             : schema.nodes.longText.create({ ...common, prefill: attrs.prefill ?? null, lines: Math.min(12, Math.max(2, Math.round(h / 16))) })
       tr.insert(after, block)
       selectAt = after
@@ -787,6 +933,7 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
                     <PageLetterhead letterhead={letterhead} serial={page.serial} />
                   </div>
                   <EditorContent editor={editor} />
+                  {editor && <TableHandles editor={editor} box={box} scale={scale} disabled={off} />}
                   {editor && view && (
                     <FloatingLayer
                       ref={layerRef}
@@ -847,6 +994,14 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
           </div>
         </div>
         <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="hidden" onChange={insertImage} />
+        <PricingItemsDialog
+          open={pricing !== null}
+          items={pricing?.options.items ?? NO_ITEMS}
+          discount={pricing?.options.discount === true}
+          tax={pricing?.options.tax ?? null}
+          onSave={savePricing}
+          onClose={() => setPricing(null)}
+        />
       </div>
 
       {/* Panel */}
@@ -931,6 +1086,7 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
                   editor.commands.focus()
                 }}
                 onConvert={floatToText}
+                convertBlocked={floatingItem.kind === 'signature' && String(floatingItem.attrs.key).length > SIGNATURE_KEY_MAX ? 'Its key is too long for a signature block.' : undefined}
               />
             ) : editor && view?.selected ? (
               <FieldProperties
@@ -939,7 +1095,8 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
                 onChange={updateSelected}
                 onDelete={deleteSelected}
                 onClose={() => editor.chain().focus().setTextSelection(view.selected!.pos).run()}
-                onConvert={view.selected.name === 'field' ? textToFloat : undefined}
+                onConvert={view.selected.name === 'field' ? textToFloat : BLOCK_TO_FREE.has(view.selected.name) ? blockToFloat : undefined}
+                onEditPricing={view.selected.name === 'pricingTable' ? () => openPricing(view.selected!.pos) : undefined}
               />
             ) : (
               <div className="py-10 text-center text-sm text-gray-400">

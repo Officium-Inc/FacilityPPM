@@ -3,7 +3,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import DocumentForm from '@/components/forms/document/DocumentForm'
 import { parseTemplateSchema } from '@/lib/forms/document'
-import { IMAGE_OK, RICH_DOCUMENT, SAMPLE_DOCUMENT } from './fixtures'
+import { IMAGE_OK, PRICING_DOCUMENT, RICH_DOCUMENT, SAMPLE_DOCUMENT } from './fixtures'
 
 beforeAll(() => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://proj.supabase.co'
@@ -53,7 +53,8 @@ describe('DocumentForm (on screen, D38)', () => {
     // Free fields are inputs at their place (pt from the block's top-left)
     expect(html).toMatch(/<input id="t-full_name"[^>]*style="[^"]*left:72pt;top:0pt;width:180pt;height:16pt/)
     expect(html).toContain('id="t-agree"')
-    expect(html).toContain('Sign: Signature')
+    // An unsigned free signature is a box with a pen, like PandaDoc's
+    expect(html).toMatch(/rounded-\[3px\] border border-green-600\/60[^>]*><button type="button" id="t-free_sig"/)
     // Text styles, raised/lowered text, merged and coloured cells, borderless table
     expect(html).toContain('<sub>2</sub>')
     expect(html).toContain('<s>old</s>')
@@ -61,5 +62,28 @@ describe('DocumentForm (on screen, D38)', () => {
     expect(html).toContain('rowspan="2"')
     expect(html).toContain('background-color:#fef9c3')
     expect(html).toContain('data-borders="none"')
+  })
+
+  it('shows a sized table and a pricing table the tenant can fill, with the totals', () => {
+    const schema = schemaOf(PRICING_DOCUMENT)
+    const html = renderToStaticMarkup(createElement(DocumentForm, { schema, values: { fees: [{ item: 'i2', qty: '4' }, { item: 'i3', include: 'yes' }] }, onChange: () => {}, editable: 'tenant', idPrefix: 't' }))
+    // A centred table at 60% of the line, its first row 30pt high
+    expect(html).toContain('<div class="doc-table" style="width:60%;margin-left:auto;margin-right:auto">')
+    expect(html).toContain('<tr style="height:30pt">')
+    // Items and prices; the quantity the tenant sets is an input, the optional item a checkbox
+    expect(html).toContain('Permit fee')
+    expect(html).toContain('₱1,500.00')
+    expect(html).toMatch(/<input type="number" id="t-fees-i2"[^>]*value="4"/)
+    expect(html).toContain('id="t-fees-i3-include"')
+    expect(html).not.toContain('id="t-fees-i1"')
+    // 1,500 + 4 × 250.50 less 10% + 800 = 3,201.80; VAT 12% = 384.22 → 3,586.02
+    expect(html).toContain('₱3,586.02')
+  })
+
+  it('shows a pricing table read-only to staff', () => {
+    const html = renderToStaticMarkup(createElement(DocumentForm, { schema: schemaOf(PRICING_DOCUMENT), values: {}, editable: 'none', idPrefix: 'v' }))
+    expect(html).not.toContain('id="v-fees-i2"')
+    // Starting quantities, optional item left out: 1,500 + 450.90 = 1,950.90; VAT 234.11 → 2,185.01
+    expect(html).toContain('₱2,185.01')
   })
 })

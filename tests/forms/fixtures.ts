@@ -164,3 +164,50 @@ export const RICH_DOCUMENT = {
     { type: 'paragraph', attrs: { id: 'bsign' }, content: [{ type: 'text', text: 'Sign below.' }] },
   ],
 }
+
+const cell = (content: unknown[]) => ({ type: 'tableCell', content: [{ type: 'paragraph', content }] })
+
+/**
+ * A quotation: a narrower centred table with a taller row, a pricing table (discounts, VAT, an item whose quantity
+ * the tenant sets, an optional item) and a signature switched to a free field (its printed name and date as free
+ * fields under the signature block's keys). In Caladea, which has no peso sign: amounts print in Tinos.
+ */
+export const PRICING_DOCUMENT = {
+  type: 'doc',
+  attrs: {
+    layout: { margins: { top: 54, right: 54, bottom: 54, left: 54 }, font: 'Caladea', fontSize: 11, lineHeight: 1.15, paragraphAfter: 6 },
+    floating: [
+      { anchor: 'bsign', x: 0, y: 0, w: 180, h: 48, kind: 'signature', attrs: { key: 'approval', label: 'Approval', required: true } },
+      { anchor: 'bsign', x: 0, y: 52, w: 180, h: 18, kind: 'text', attrs: { key: 'approval_name', label: 'Approval — printed name', required: true, prefill: 'member.name' } },
+      { anchor: 'bsign', x: 204, y: 52, w: 96, h: 18, kind: 'date', attrs: { key: 'approval_date', label: 'Approval — date', required: true, prefill: 'today' } },
+    ],
+  },
+  content: [
+    { type: 'heading', attrs: { id: 'btitle', level: 1 }, content: [{ type: 'text', text: 'Quotation' }] },
+    {
+      type: 'table',
+      attrs: { id: 'bterms', width: 60, align: 'center' },
+      content: [
+        { type: 'tableRow', attrs: { height: 30 }, content: [cell([{ type: 'text', text: 'Valid until' }]), cell([{ type: 'field', attrs: { key: 'valid_until', kind: 'date', label: 'Valid until' } }])] },
+        { type: 'tableRow', content: [cell([{ type: 'text', text: 'Reference' }]), cell([{ type: 'text', text: 'Q-001' }])] },
+      ],
+    },
+    {
+      type: 'pricingTable',
+      attrs: {
+        id: 'bprice',
+        key: 'fees',
+        label: 'Fees',
+        required: true,
+        discount: true,
+        tax: { label: 'VAT', rate: 12 },
+        items: [
+          { id: 'i1', name: 'Permit fee', description: 'Processing of the permit', price: 1500, qty: 1 },
+          { id: 'i2', name: 'Security guard (per hour)', price: 250.5, qty: 2, discount: 10, editableQty: true, minQty: 1, maxQty: 12 },
+          { id: 'i3', name: 'Cleaning', price: 800, qty: 1, optional: true },
+        ],
+      },
+    },
+    { type: 'paragraph', attrs: { id: 'bsign' } },
+  ],
+}

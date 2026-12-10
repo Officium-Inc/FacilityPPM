@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react'
 import { AlertTriangle, FileText, List as ListIcon, PenLine } from 'lucide-react'
-import FormRenderer, { FieldInput, SignatureField, TableField } from '@/components/forms/FormRenderer'
+import FormRenderer, { FieldInput, PricingField, SignatureField, TableField } from '@/components/forms/FormRenderer'
 import Modal from '@/components/ui/Modal'
 import { PREFILL_LABELS } from '@/lib/forms/builder'
 import {
@@ -260,31 +260,37 @@ function TextBlock({ node, ctx }: { node: DocTextBlock; ctx: Context }) {
   return <List node={node} ctx={ctx} />
 }
 
+/** A table: its width and position (a narrower one), column widths, merged cells, row heights, cell colours. */
 function Table({ node, ctx }: { node: DocTable; ctx: Context }) {
   const widths = tableColumnWidths(node)
   const total = widths.reduce((sum, width) => sum + width, 0) || 1
+  const width = node.attrs?.width
+  const align = node.attrs?.align
+  const box: React.CSSProperties | undefined = width ? { width: `${width}%`, marginLeft: align ? 'auto' : undefined, marginRight: align === 'center' ? 'auto' : undefined } : undefined
   return (
-    <table data-borders={node.attrs?.borders === 'none' ? 'none' : undefined}>
-      <colgroup>
-        {widths.map((width, index) => (
-          <col key={index} style={{ width: `${(width / total) * 100}%` }} />
-        ))}
-      </colgroup>
-      <tbody>
-        {node.content.map((row, rowIndex) => (
-          <tr key={rowIndex}>
-            {row.content.map((cell, cellIndex) => {
-              const Cell = cell.type === 'tableHeader' ? 'th' : 'td'
-              return (
-                <Cell key={cellIndex} colSpan={cell.attrs?.colspan} rowSpan={cell.attrs?.rowspan} style={cell.attrs?.background ? { backgroundColor: cell.attrs.background } : undefined}>
-                  {cell.content.map((child, childIndex) => (child.type === 'paragraph' ? <Paragraph key={childIndex} node={child} ctx={ctx} /> : <List key={childIndex} node={child} ctx={ctx} />))}
-                </Cell>
-              )
-            })}
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="doc-table" style={box}>
+      <table data-borders={node.attrs?.borders === 'none' ? 'none' : undefined}>
+        <colgroup>
+          {widths.map((columnWidth, index) => (
+            <col key={index} style={{ width: `${(columnWidth / total) * 100}%` }} />
+          ))}
+        </colgroup>
+        <tbody>
+          {node.content.map((row, rowIndex) => (
+            <tr key={rowIndex} style={row.attrs?.height ? { height: pt(row.attrs.height) } : undefined}>
+              {row.content.map((cell, cellIndex) => {
+                const Cell = cell.type === 'tableHeader' ? 'th' : 'td'
+                return (
+                  <Cell key={cellIndex} colSpan={cell.attrs?.colspan} rowSpan={cell.attrs?.rowspan} style={cell.attrs?.background ? { backgroundColor: cell.attrs.background } : undefined}>
+                    {cell.content.map((child, childIndex) => (child.type === 'paragraph' ? <Paragraph key={childIndex} node={child} ctx={ctx} /> : <List key={childIndex} node={child} ctx={ctx} />))}
+                  </Cell>
+                )
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
@@ -399,6 +405,17 @@ function FlowBlock({ node, ctx }: { node: DocFlowBlock; ctx: Context }) {
         </div>
       )
     }
+    case 'pricingTable': {
+      const field = ctx.fields.get(node.attrs.key)
+      if (!field || field.type !== 'pricing') return null
+      return (
+        <div style={{ marginBottom: pt(8) }}>
+          <BlockLabel field={field} ctx={ctx} />
+          <PricingField field={field} value={ctx.values[field.key]} onChange={(rows) => ctx.onChange?.(field.key, rows)} disabled={!canEdit(ctx, field)} idPrefix={ctx.idPrefix} />
+          <FieldError ctx={ctx} keys={[field.key]} />
+        </div>
+      )
+    }
     case 'notice':
       return (
         <div className="doc-notice">
@@ -467,15 +484,29 @@ function FloatingInput({ item, ctx, fontSize }: { item: FloatingField; ctx: Cont
   }
   if (item.kind === 'signature') {
     const signature = typeof value === 'string' && value.startsWith('data:image/png;base64,') ? value : null
+    // Unsigned and to be signed by the viewer: a box with a pen, like PandaDoc's; signed: the signature on its line
+    const toSign = editable && !signature
     return (
-      <span style={box} className={cn('flex items-end justify-center border-b', border)}>
+      <span
+        style={box}
+        className={cn(
+          'flex items-end justify-center',
+          toSign ? cn('rounded-[3px] border', error ? 'border-red-500 bg-red-50/80' : 'border-green-600/60 bg-green-50/80') : cn('border-b', border)
+        )}
+      >
         {signature ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={signature} alt={`${label}: signed`} className="max-h-full max-w-full object-contain" />
         ) : null}
         {editable && (
-          <button type="button" id={id} className={cn('absolute inset-0 flex items-center justify-center gap-1 text-[10px] font-medium', signature ? 'opacity-0 hover:opacity-100 hover:bg-white/70' : 'text-green-700 hover:bg-green-50/70')} onClick={() => setSigning(true)} title={common.title}>
-            <PenLine className="h-3 w-3" aria-hidden="true" /> {signature ? 'Sign again' : `Sign: ${label}`}
+          <button
+            type="button"
+            id={id}
+            className={cn('absolute inset-0 flex items-center justify-center gap-1.5 px-1 text-[11px] font-semibold', signature ? 'opacity-0 hover:bg-white/70 hover:opacity-100' : 'text-green-800 hover:bg-green-100/70')}
+            onClick={() => setSigning(true)}
+            title={common.title}
+          >
+            <PenLine className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> <span className="truncate">{signature ? 'Sign again' : label}</span>
           </button>
         )}
         <Modal open={signing} onClose={() => setSigning(false)} title={label} size="md">

@@ -6,9 +6,12 @@
  */
 
 import type { FormDocument } from './document'
+import { cleanPricingValue, pricingChosen, type PricingItem, type PricingTax } from './pricing'
 
+/** Field types of the field-list builder. */
 export const FIELD_TYPES = ['section', 'text', 'textarea', 'date', 'time', 'datetime', 'number', 'select', 'yes_no', 'checkbox', 'table', 'signature'] as const
-export type FieldType = (typeof FIELD_TYPES)[number]
+/** All field types: the builder's, and pricing tables (document forms only). */
+export type FieldType = (typeof FIELD_TYPES)[number] | 'pricing'
 
 export const PREFILL_BINDINGS = [
   'company.name',
@@ -66,6 +69,8 @@ export type FormField =
   | (BaseField & { type: 'checkbox'; statement: string })
   | (BaseField & { type: 'table'; columns: TableColumn[]; minRows?: number; maxRows: number; pdfRows?: number })
   | (BaseField & { type: 'signature' })
+  /** A pricing table (lib/forms/pricing.ts): the answer holds quantities and included items, never prices. */
+  | (BaseField & { type: 'pricing'; items: PricingItem[]; discount?: true; tax?: PricingTax })
 
 export type FormRule =
   | { type: 'dateRangeMaxDays'; start: string; end: string; maxDays: number; message: string }
@@ -220,6 +225,8 @@ function cleanValue(field: FormField, raw: unknown): { value: FormValue; error?:
       }
       return { value: rows }
     }
+    case 'pricing':
+      return cleanPricingValue(field, raw)
   }
 }
 
@@ -255,8 +262,8 @@ export function validateFormData(
     }
     const { value, error } = cleanValue(field, raw[field.key])
     if (error) errors[field.key] = error
-    // Tables always hold a (possibly empty) list; other empty values are left out
-    if (field.type === 'table' || value !== null) data[field.key] = value
+    // Tables always hold a (possibly empty) list, pricing tables a row per item; other empty values are left out
+    if (field.type === 'table' || field.type === 'pricing' || value !== null) data[field.key] = value
   }
 
   if (options.mode === 'submit') {
@@ -267,6 +274,7 @@ export function validateFormData(
       if (isRequired(field, data) && !hasValue(data[field.key])) {
         errors[field.key] = field.type === 'checkbox' ? 'Please confirm.' : field.type === 'signature' ? 'Please sign.' : 'Required.'
       }
+      if (field.type === 'pricing' && isRequired(field, data) && !pricingChosen(field, data[field.key])) errors[field.key] ??= 'Choose at least one item.'
       if (field.type === 'table') {
         const rows = (data[field.key] as Array<Record<string, string>> | undefined) ?? []
         const min = field.minRows ?? (isRequired(field, data) ? 1 : 0)

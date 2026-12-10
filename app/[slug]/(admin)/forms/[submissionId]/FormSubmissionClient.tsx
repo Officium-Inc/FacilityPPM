@@ -101,6 +101,36 @@ function Detail({ label, children }: { label: string; children: React.ReactNode 
   )
 }
 
+/**
+ * The form's PDF in the page (the browser's own viewer). It needs the site to allow framing by its own pages
+ * (`frame-ancestors 'self'` in vercel.json). Phones can't show a PDF inside a page: they get the open button.
+ */
+function PdfPreview({ url, title }: { url: string; title: string }) {
+  const [loaded, setLoaded] = useState(false)
+  // Not loaded at all on phones (a hidden frame would still create the PDF)
+  const [wide, setWide] = useState(false)
+  useEffect(() => setWide(window.matchMedia('(min-width: 640px)').matches), [])
+  return (
+    <>
+      <div className="relative hidden h-[70vh] bg-gray-100 sm:block">
+        {!loaded && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-8" role="status" aria-live="polite">
+            <div className="h-full max-h-[28rem] w-full max-w-md animate-pulse rounded bg-white/80 shadow-sm" />
+            <p className="text-xs text-gray-500">Preparing the PDF…</p>
+          </div>
+        )}
+        {wide && <iframe src={`${url}#view=FitH`} title={title} className={cn('h-full w-full', !loaded && 'opacity-0')} onLoad={() => setLoaded(true)} />}
+      </div>
+      <div className="flex items-center justify-between gap-3 px-5 py-4 text-sm text-gray-600 sm:hidden">
+        <span>The preview needs a larger screen.</span>
+        <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 font-medium text-gray-700 hover:bg-gray-50">
+          <ExternalLink className="h-4 w-4" /> Open PDF
+        </a>
+      </div>
+    </>
+  )
+}
+
 /** Staff view of one form submission (D38). Opening a pending form marks it seen once per revision. */
 export default function FormSubmissionClient({
   slug,
@@ -235,7 +265,7 @@ export default function FormSubmissionClient({
                   {showPreview ? 'Hide' : 'Show'}
                 </button>
               </div>
-              {showPreview && <iframe src={pdfUrl} title={`${submission.name} PDF`} className="h-[70vh] w-full bg-gray-100" />}
+              {showPreview && <PdfPreview key={`${submission.status}-${submission.revision}-${submission.decidedAt ?? ''}`} url={pdfUrl} title={`${submission.name} PDF`} />}
             </section>
           )}
 

@@ -7,10 +7,11 @@ argument-hint: "Optional feature or file, e.g. 'add a checkbox group field' or c
 # FacilityPPM document forms (D38)
 
 Custom tenant forms can be written as a document, Word / PandaDoc style: headings, formatted text (Office look-alike
-fonts, sizes, colours, highlight, spacing, indent), lists, tables with merged and coloured cells, images resized by
-their corners, notice boxes, two columns and page breaks; fields in the text, in table cells or **placed freely
-anywhere on the page**; signature blocks, repeating tables, merge fields; a page layout with margins, default font,
-header and footer. The same document is filled in on screen and printed as a PDF under the property letterhead. This
+fonts, sizes, colours, highlight, spacing, indent), lists, tables with merged and coloured cells (sized by dragging
+their edge, corner or row lines), images resized by their corners, notice boxes, two columns and page breaks; fields
+in the text, in table cells or **placed freely anywhere on the page**; signatures as a block or as a free field
+(switchable), repeating tables, **pricing tables**, merge fields; a page layout with margins, default font, header and
+footer. The same document is filled in on screen and printed as a PDF under the property letterhead. This
 skill explains how the pieces fit, which rules keep it safe and aligned, and where a change has to land.
 
 For Tiptap APIs themselves (extensions, node views, commands, React hooks) use the `tiptap` skill; for who may
@@ -64,6 +65,16 @@ number to `document-style.ts` and use it in all three. Expect "very close", not 
   `tr.setDocAttribute('floating', …)` (undo works); `FloatingLayer` measures blocks before zoom.
 - **Layouts:** a document without `attrs.layout` prints with `LEGACY_LAYOUT` (the sizes published forms always
   used); new documents carry a full layout. Don't change `LEGACY_LAYOUT` values: old PDFs would move.
+- **Pricing tables never trust the browser with money.** Items, prices, fixed quantities, discounts and the tax rate
+  live in the template (`pricingTable` → `FormField` type `pricing`); the answer is one row per item
+  `{ item, qty, include }`, and `cleanPricingValue()` (`lib/forms/pricing.ts`) keeps only a quantity for
+  `editableQty` items within their limits and `include` for `optional` ones. Totals are always recounted from the
+  pinned version with `pricingTotals()` (centavos, integers) — on screen, in the PDF and in `formatFormValue()`.
+  Pricing is document-only: `parseFormSchema()` (field lists) refuses the type.
+- **A signature switches between block and field** (`blockToFloat()` / `floatToText()` in `DocumentEditor.tsx`)
+  under the same keys: the block's printed name and date become free fields `<key>_name` (prefill `member.name`) and
+  `<key>_date` (prefill `today`), and fold back when it returns to a block, so answers keep their shape. The text
+  keeps the block's room as empty lines; the conversion is one transaction (one undo step).
 - **Images are only the template's own uploads** (`form-templates/<property>/<template>/img-*.png`, through
   `formTemplateImageUrl()` / `templateDocumentOptions()`); browsers get file-route URLs (`mapDocumentImages()`).
 - **Round trips must be stable.** The editor writes default attributes (null); the parser leaves defaults out.
@@ -92,9 +103,10 @@ number to `document-style.ts` and use it in all three. Expect "very close", not 
    for tenants; reuse `FieldInput`, `TableField`, `SignatureField`; the List view needs nothing (it reads `fields`).
 7. **PDF** (`components/pdf/forms/DocumentFormPdf.tsx`): `FlowBlock` / `Inline` / `runStyle()` / `Floating`, filled and
    `blank`; fonts through `pdfFontFamily()`.
-8. **Tests** (`tests/forms/`): `SAMPLE_DOCUMENT` (an older-style document) and `RICH_DOCUMENT` (every Word-like
-   feature) in `fixtures.ts`; cover it in `document.test.ts`, `document-editor.test.ts` (round trip),
-   `document-form.test.ts` and `document-pdf.test.ts` (a real PDF; font names are checked as embedded).
+8. **Tests** (`tests/forms/`): `SAMPLE_DOCUMENT` (an older-style document), `RICH_DOCUMENT` (every Word-like
+   feature) and `PRICING_DOCUMENT` (sized table, pricing table, switched signature) in `fixtures.ts`; cover it in
+   `document.test.ts`, `document-editor.test.ts` (round trip), `document-form.test.ts` and `document-pdf.test.ts` (a
+   real PDF; font names are checked as embedded); money rules in `pricing.test.ts`.
 
 The node, mark and attribute whitelist, limits and field mapping are in
 [references/document-json.md](./references/document-json.md). Read it before changing the parser.
@@ -111,7 +123,8 @@ rules, and nothing else: `ensureFormFonts()` registers every catalog family. `ne
 
 - A fixed-width text with `flex: 0` on top of a `flex: 1` style collapses: use `s.valueFixed` with a `width`.
 - The built-in fonts (Helvetica, Times) only have WinAnsi characters: write "No." not "№"; draw ticks as SVG.
-  The document fonts cover Latin with accents; Caladea has no peso sign (₱).
+  The document fonts cover Latin with accents; Caladea has no peso sign (₱), so amounts print in `moneyFont()`
+  (Tinos for Caladea documents).
 - Images must be PNG or JPEG data URLs (`loadDocumentImages()` returns them).
 - Hyphenation is off everywhere (`Font.registerHyphenationCallback`), like the browser.
 - To look at a change, render a probe PDF and open it (the Read tool shows PDF pages).
@@ -122,9 +135,11 @@ rules, and nothing else: `ensureFormFonts()` registers every catalog family. `ne
 `DocumentStudioClient` owns saving (autosave PATCH about 1.2 s after a change with `x-no-progress: 1`, Ctrl/Cmd+S,
 Publish and "PDF" save first, leaving asks); the PATCH route logs draft-only changes at most once per 30 minutes.
 `DocumentEditor` is the workspace: outline (with free fields), toolbar + table toolbar, page setup, the page at paper
-size with zoom (`editor.storage.paper.scale` for drag math), `FloatingLayer` (free fields, block handle with move /
-duplicate / delete menu, page-end guides), palette (drag = free field, click or `/` = in the text; dropped on a table
-cell = in the cell), properties (with "Place freely" / "Put in the text").
+size with zoom (`editor.storage.paper`: `scale` for drag math, `openPricing` for the pricing dialog), `FloatingLayer`
+(free fields, block handle with move / duplicate / delete menu, page-end guides), `TableHandles` (a table's width,
+position and row heights by dragging; a dashed outline previews, letting go is one undo step), palette (drag = free
+field, click or `/` = in the text; dropped on a table cell = in the cell), properties (with "Place freely" / "Put in
+the text", the "Signature block | Signature field" switch, and "Edit items…" for `PricingItemsDialog`).
 
 ## Not built (decide with the user before starting)
 

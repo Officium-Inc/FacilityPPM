@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import SignaturePad from '@/components/sign-off/SignaturePad'
 import { formatFormValue } from '@/lib/forms/format'
+import { formatCentavos, formatQty, pricingTotals, qtyLimits } from '@/lib/forms/pricing'
 import { isRequired, type FormData, type FormField, type FormSchema, type FormValue } from '@/lib/forms/schema'
 import { cn } from '@/lib/utils'
 
@@ -149,6 +150,121 @@ export function TableField({
   )
 }
 
+/**
+ * A pricing table (D38): the items and prices set by the property; the person filling in ticks optional items and
+ * changes the quantities the template allows. Amounts and totals follow at once (the server counts them again from
+ * the template; the answer only holds quantities and choices).
+ */
+export function PricingField({
+  field,
+  value,
+  onChange,
+  disabled,
+  idPrefix,
+}: {
+  field: Extract<FormField, { type: 'pricing' }>
+  value: FormValue | undefined
+  onChange: (rows: Array<Record<string, string>>) => void
+  disabled: boolean
+  idPrefix: string
+}) {
+  const totals = pricingTotals(field, value)
+  // What was typed (kept as typed while editing), by item
+  const typed = new Map<string, Record<string, string>>()
+  if (Array.isArray(value)) for (const row of value) if (row && typeof row === 'object' && typeof row.item === 'string') typed.set(row.item, row)
+  const rows = totals.lines.map((line) => ({ item: line.item.id, qty: typed.get(line.item.id)?.qty ?? formatQty(line.qty), include: line.included ? 'yes' : 'no' }))
+  const set = (id: string, patch: Partial<Record<'qty' | 'include', string>>) => onChange(rows.map((row) => (row.item === id ? { ...row, ...patch } : row)))
+  const optional = field.items.some((item) => item.optional)
+  const columns = 4 + (optional ? 1 : 0) + (field.discount ? 1 : 0)
+  const summary: Array<[string, number, boolean?]> = [
+    ['Subtotal', totals.subtotal],
+    ...(field.discount ? ([['Discount', -totals.discount]] as Array<[string, number]>) : []),
+    ...(field.tax ? ([[`${field.tax.label} (${formatQty(field.tax.rate)}%)`, totals.tax]] as Array<[string, number]>) : []),
+    ['Total', totals.total, true],
+  ]
+
+  return (
+    // The id and tabIndex let an error message scroll to the table
+    <div id={`${idPrefix}-${field.key}`} tabIndex={-1} className="overflow-x-auto rounded-lg border border-gray-200 focus:outline-none">
+      <table className="w-full min-w-[34rem] text-sm">
+        <thead>
+          <tr className="bg-gray-50 text-left text-xs font-medium text-gray-500">
+            {optional && <th className="w-9 px-2 py-2" aria-label="Included" />}
+            <th className="px-2 py-2">Item</th>
+            <th className="w-28 px-2 py-2 text-right">Unit price</th>
+            <th className="w-24 px-2 py-2 text-right">Qty</th>
+            {field.discount && <th className="w-16 px-2 py-2 text-right">Disc.</th>}
+            <th className="w-32 px-2 py-2 text-right">Amount</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-100">
+          {totals.lines.map((line) => {
+            const { item } = line
+            const id = `${idPrefix}-${field.key}-${item.id}`
+            const limits = qtyLimits(item)
+            return (
+              <tr key={item.id} className={cn(!line.included && 'text-gray-400')}>
+                {optional && (
+                  <td className="px-2 py-2 text-center align-top">
+                    {item.optional && (
+                      <input
+                        type="checkbox"
+                        id={`${id}-include`}
+                        className="mt-0.5 rounded border-gray-300 text-green-600 focus:ring-green-500"
+                        checked={line.included}
+                        disabled={disabled}
+                        aria-label={`Include ${item.name}`}
+                        onChange={(event) => set(item.id, { include: event.target.checked ? 'yes' : 'no' })}
+                      />
+                    )}
+                  </td>
+                )}
+                <td className="px-2 py-2 align-top">
+                  <span className={cn('font-medium', line.included ? 'text-gray-900' : 'text-gray-400')}>{item.name}</span>
+                  {item.optional && <span className="ml-1.5 text-xs text-gray-400">optional</span>}
+                  {item.description && <span className="mt-0.5 block whitespace-pre-line text-xs text-gray-500">{item.description}</span>}
+                </td>
+                <td className="px-2 py-2 text-right align-top tabular-nums">{formatCentavos(Math.round(item.price * 100))}</td>
+                <td className="px-2 py-1.5 text-right align-top tabular-nums">
+                  {item.editableQty && !disabled ? (
+                    <input
+                      type="number"
+                      id={id}
+                      className={cn(INPUT, 'border-gray-200 px-2 py-1 text-right')}
+                      value={rows.find((row) => row.item === item.id)?.qty ?? ''}
+                      min={limits.min}
+                      max={limits.max}
+                      step="any"
+                      inputMode="decimal"
+                      disabled={!line.included}
+                      aria-label={`Quantity of ${item.name} (${formatQty(limits.min)} to ${formatQty(limits.max)})`}
+                      onChange={(event) => set(item.id, { qty: event.target.value })}
+                    />
+                  ) : (
+                    <span className="block py-0.5">{formatQty(line.qty)}</span>
+                  )}
+                </td>
+                {field.discount && <td className="px-2 py-2 text-right align-top tabular-nums">{item.discount ? `${formatQty(item.discount)}%` : ''}</td>}
+                <td className="px-2 py-2 text-right align-top font-medium tabular-nums">{line.included ? formatCentavos(line.net) : '—'}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+        <tfoot className="border-t border-gray-200">
+          {summary.map(([label, amount, strong]) => (
+            <tr key={label} className={cn(strong && 'border-t border-gray-200 text-base')}>
+              <td colSpan={columns - 1} className={cn('px-2 py-1.5 text-right', strong ? 'font-semibold text-gray-900' : 'text-gray-500')}>
+                {label}
+              </td>
+              <td className={cn('px-2 py-1.5 text-right tabular-nums', strong ? 'font-semibold text-gray-900' : 'text-gray-700')}>{formatCentavos(amount)}</td>
+            </tr>
+          ))}
+        </tfoot>
+      </table>
+    </div>
+  )
+}
+
 export function FieldInput({ field, value, onChange, disabled, id, invalid }: { field: FormField; value: FormValue | undefined; onChange: (value: FormValue) => void; disabled: boolean; id: string; invalid: boolean }) {
   const border = invalid ? 'border-red-400' : 'border-gray-300'
   const text = typeof value === 'string' ? value : typeof value === 'number' ? String(value) : ''
@@ -234,19 +350,21 @@ export default function FormRenderer({ schema, values, onChange, errors = {}, ed
         const disabled = editable !== side || !onChange
         const required = !disabled && isRequired(field, values)
         const error = errors[field.key]
-        const span = field.type === 'table' || field.type === 'checkbox' || field.type === 'textarea' ? 'sm:col-span-6' : SPAN[field.width ?? 'full']
+        const span = field.type === 'table' || field.type === 'pricing' || field.type === 'checkbox' || field.type === 'textarea' ? 'sm:col-span-6' : SPAN[field.width ?? 'full']
         const set = (value: FormValue) => onChange?.(field.key, value)
 
         return (
           <div key={field.key} className={span}>
-            <Label htmlFor={field.type === 'yes_no' || field.type === 'table' || field.type === 'signature' ? undefined : id} field={field} required={required} />
+            <Label htmlFor={field.type === 'yes_no' || field.type === 'table' || field.type === 'pricing' || field.type === 'signature' ? undefined : id} field={field} required={required} />
             {field.type === 'yes_no' && <span id={`${id}-label`} className="sr-only">{field.label}</span>}
-            {disabled && field.type !== 'table' && field.type !== 'signature' && field.type !== 'checkbox' && field.type !== 'yes_no' ? (
+            {disabled && field.type !== 'table' && field.type !== 'pricing' && field.type !== 'signature' && field.type !== 'checkbox' && field.type !== 'yes_no' ? (
               <p className="min-h-[2.25rem] whitespace-pre-line rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-800">
                 {formatFormValue(field, values[field.key]) || <span className="text-gray-400">—</span>}
               </p>
             ) : field.type === 'table' ? (
               <TableField field={field} value={values[field.key]} onChange={set} disabled={disabled} idPrefix={idPrefix} />
+            ) : field.type === 'pricing' ? (
+              <PricingField field={field} value={values[field.key]} onChange={set} disabled={disabled} idPrefix={idPrefix} />
             ) : field.type === 'signature' ? (
               <SignatureField value={values[field.key]} onChange={set} disabled={disabled} />
             ) : (

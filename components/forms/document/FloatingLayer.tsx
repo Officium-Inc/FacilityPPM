@@ -31,6 +31,10 @@ export interface FloatingApi {
   place: (kind: FloatingKind, clientX: number, clientY: number, attrs?: Record<string, unknown>) => string | null
   /** Scrolls a free field into view. */
   reveal: (key: string) => void
+  /** A point of the screen in pt from the page's content box (before zoom). */
+  point: (clientX: number, clientY: number) => { x: number; y: number } | null
+  /** The block a point of the screen falls in, and the point relative to that block's top-left (pt). */
+  locate: (clientX: number, clientY: number) => { anchor: string; x: number; y: number } | null
 }
 
 interface BlockBox {
@@ -66,9 +70,19 @@ const keyOf = (item: FloatingItem) => String(item.attrs.key)
 function FieldFace({ item }: { item: FloatingItem }) {
   const label = String(item.attrs.label || FLOATING_LABELS[item.kind])
   if (item.kind === 'checkbox') return null
-  const Icon = item.kind === 'signature' ? PenLine : item.kind === 'longText' ? TextCursorInput : KIND_ICONS[item.kind as keyof typeof KIND_ICONS] ?? TextCursorInput
+  if (item.kind === 'signature') {
+    // Like PandaDoc's signature field: a box with a pen and the label in the middle
+    return (
+      <span className="flex h-full min-w-0 items-center justify-center gap-1.5 px-1.5 text-[12px] font-semibold">
+        <PenLine className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span className="truncate">{label}</span>
+        {item.attrs.required === true && <span className="text-red-600">*</span>}
+      </span>
+    )
+  }
+  const Icon = item.kind === 'longText' ? TextCursorInput : KIND_ICONS[item.kind as keyof typeof KIND_ICONS] ?? TextCursorInput
   return (
-    <span className={cn('flex h-full min-w-0 items-center gap-1 px-1', item.kind === 'longText' ? 'items-start pt-0.5' : '', item.kind === 'signature' && 'justify-center')}>
+    <span className={cn('flex h-full min-w-0 items-center gap-1 px-1', item.kind === 'longText' ? 'items-start pt-0.5' : '')}>
       <Icon className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
       <span className="truncate">{label}</span>
       {item.attrs.required === true && <span className="text-red-600">*</span>}
@@ -85,10 +99,13 @@ const FloatingLayer = forwardRef<FloatingApi, Props>(function FloatingLayer({ ed
   const lastTop = useRef(new Map<string, number>())
   const itemsRef = useRef(items)
   itemsRef.current = items
+  // The document the blocks were measured for (a change can name a block that isn't measured yet)
+  const measuredDoc = useRef<unknown>(null)
 
   // ── Measuring ───────────────────────────────────────────────────────────
   const measure = useCallback(() => {
     if (!box || editor.isDestroyed) return
+    measuredDoc.current = editor.state.doc
     const boxRect = box.getBoundingClientRect()
     const next: BlockBox[] = []
     let index = 0
@@ -152,7 +169,7 @@ const FloatingLayer = forwardRef<FloatingApi, Props>(function FloatingLayer({ ed
 
   // Fields whose block was deleted are pinned again where they were last seen (not an undo step)
   useEffect(() => {
-    if (!blocks.length || !blockById.size) return
+    if (!blocks.length || !blockById.size || measuredDoc.current !== editor.state.doc) return
     const lost = items.filter((item) => !blockById.has(item.anchor))
     if (!lost.length) return
     let changed = false
@@ -165,7 +182,7 @@ const FloatingLayer = forwardRef<FloatingApi, Props>(function FloatingLayer({ ed
       return { ...item, anchor: anchor.id, y: round((top - anchor.top) / PX_PER_PT) }
     })
     if (changed) commit(next, false)
-  }, [anchorAt, blockById, blocks.length, commit, items])
+  }, [anchorAt, blockById, blocks.length, commit, editor, items])
 
   // ── Page-end lines ──────────────────────────────────────────────────────
   const guides = useMemo(() => {
@@ -225,6 +242,19 @@ const FloatingLayer = forwardRef<FloatingApi, Props>(function FloatingLayer({ ed
         const element = box?.querySelector<HTMLElement>(`[data-floating-key="${CSS.escape(key)}"]`)
         element?.scrollIntoView({ behavior: 'smooth', block: 'center' })
         element?.focus({ preventScroll: true })
+      },
+      point(clientX, clientY) {
+        if (!box) return null
+        const boxRect = box.getBoundingClientRect()
+        return { x: round((clientX - boxRect.left) / scale / PX_PER_PT), y: round((clientY - boxRect.top) / scale / PX_PER_PT) }
+      },
+      locate(clientX, clientY) {
+        if (!box) return null
+        const boxRect = box.getBoundingClientRect()
+        const top = (clientY - boxRect.top) / scale
+        const anchor = anchorAt(top)
+        if (!anchor?.id) return null
+        return { anchor: anchor.id, x: round(Math.max(0, (clientX - boxRect.left) / scale) / PX_PER_PT), y: round((top - anchor.top) / PX_PER_PT) }
       },
     }),
     [anchorAt, box, commit, editor, onSelect, scale]

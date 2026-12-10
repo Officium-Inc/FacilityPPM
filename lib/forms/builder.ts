@@ -18,6 +18,7 @@ export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
   checkbox: 'Acknowledgement',
   table: 'Table',
   signature: 'Signature',
+  pricing: 'Pricing table',
 }
 
 export const PREFILL_LABELS: Record<PrefillBinding, string> = {

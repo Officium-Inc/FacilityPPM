@@ -1,7 +1,8 @@
 # Document form JSON: what the server keeps
 
-The whitelist implemented by `parseFormDocument()` in `lib/forms/document.ts`, as of the Word-like rework
-(2026-12-10). The code is the source of truth; update this file when you change the parser.
+The whitelist implemented by `parseFormDocument()` in `lib/forms/document.ts`, as of the Word-like rework and its
+second round (2026-12-10: table sizing, pricing tables). The code is the source of truth; update this file when you
+change the parser.
 
 ## Contents
 - Structure and document attributes
@@ -76,7 +77,8 @@ dropped).
 | `paragraph` | `textAlign` (`center`, `right`, `justify`), `lineHeight` (1–3), `spaceBefore` / `spaceAfter` (0–48 pt), `indent` (1–8 steps of 36 pt), `id`; inline content |
 | `heading` | `level` 1–3 (else 2) + the paragraph formatting, `id` |
 | `bulletList`, `orderedList` | `listItem`s of paragraphs and lists (headings become paragraphs); `start` > 1 (ordered, ≤ 10000); `id` |
-| `table` | `borders: 'none'` (all borders is the default), `id`; `tableRow` → `tableCell` / `tableHeader` with `colspan` (≤ 12), `rowspan` (≤ the rows left), `colwidth`, `background` (#rrggbb); cells hold paragraphs and lists; rows are padded to the grid width counting merged cells (`tableGrid()`; renderers use `tableSlots()` and `tableColumnWidths()`) |
+| `table` | `borders: 'none'` (all borders is the default), `width` (10–99 % of the line, whole numbers; 100 left out), `align` (`center` / `right`, only with a width), `id`; `tableRow` with `height` (least height, 8–600 pt, step 0.5) → `tableCell` / `tableHeader` with `colspan` (≤ 12), `rowspan` (≤ the rows left), `colwidth`, `background` (#rrggbb); cells hold paragraphs and lists; rows are padded to the grid width counting merged cells (`tableGrid()`; renderers use `tableSlots()` and `tableColumnWidths()`) |
+| `pricingTable` | common attributes + `items` (1–50, `parsePricing()` in `lib/forms/pricing.ts`: `id` `i1…` (kept when valid and unique), `name` ≤ 120 (default "Item"), `description` ≤ 300, `price` 0–100,000,000 (2 decimals), `qty` 0–100,000 (2 decimals, default 1), `discount` % (only with the column), `optional` (+ `selected`), `editableQty` (+ `minQty` > 0, `maxQty`; swapped when reversed; `qty` held between them)), `discount: true` (the column), `tax` `{ label ≤ 20 (default VAT), rate 0–100 }`, `id` |
 | `image` | `src` only if `normalizeImage(src)` accepts it (else removed), `alt` (≤ 200), `width` 10–100 % (100 left out), `align` (`left` / `right`; centre left out), `id` |
 | `longText` | common attributes + `lines` 2–12 (default 3), `prefill`, `id` |
 | `acknowledgement` | common attributes + `statement`, `id` |
@@ -112,3 +114,4 @@ top to bottom, then left to right (`floatingByAnchor()`).
 | `signatureBlock` | `signature` under `key`; `<key>_name` `text` (prefill `member.name` unless staff) when `withName`; `<key>_date` `date` (prefill `today` unless staff) when `withDate` |
 | free `signature` | `signature` |
 | `repeatingTable` | `table` with columns `c1`, `c2`, …, `maxRows`, `pdfRows` |
+| `pricingTable` | `pricing` with `items`, `discount`, `tax` (document forms only). The answer is one row per item `{ item, qty, include }`: `cleanPricingValue()` keeps a quantity only for `editableQty` items (within limits, else an error naming the item) and `include` only for `optional` items; prices always come from the field. Required = at least one included item with a quantity above 0 |

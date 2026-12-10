@@ -153,7 +153,9 @@ components/
                                   outline, the page at paper size with zoom, Fields / Blocks / Properties panel, drag
                                   and drop, / menu), DocumentToolbar (fonts, sizes, colours, spacing, tables),
                                   PageSetupMenu (paper, margins, default font, header/footer), FloatingLayer (free-placed
-                                  fields, block handle and menu, page-end guides), PaperPage (letterhead, header/footer,
+                                  fields, block handle and menu, page-end guides), TableHandles (table width, position and
+                                  row heights by dragging), PricingItemsDialog (a pricing table's items), PaperPage
+                                  (letterhead, header/footer,
                                   ScaledPaper; no Tiptap), nodes.tsx (custom nodes, marks, block ids, unique keys, image
                                   corner resize, documentEditorExtensions()), DocumentForm (Page / List view, fill in)
   pdf/forms/                      FormPdf: the four built-in layouts, the generic layout and DocumentFormPdf (document
@@ -209,8 +211,8 @@ lib/
   rich-text/                      schema.ts (whitelist parser, plain text), email.ts (escaped email HTML)
   forms/                          schema.ts (fields, validation, prefill, builder whitelist), document.ts (document forms:
                                   whitelist, field extraction, free fields, table grids, starters, parseTemplateSchema()),
-                                  document-style.ts (the shared sizes in pt, fonts, layouts, paperVars()), builtin.ts (the
-                                  4 forms), status.ts (lifecycle), builder.ts, format.ts (client-safe); server.ts
+                                  document-style.ts (the shared sizes in pt, fonts, layouts, paperVars()), pricing.ts
+                                  (pricing tables: whitelist, answers, totals in centavos), builtin.ts (the 4 forms), status.ts (lifecycle), builder.ts, format.ts (client-safe); server.ts
                                   (authorizeSubmission, templates, versions), notify.ts, pdf.ts, pdf-server.ts,
                                   pdf-fonts.ts (registers the document fonts), tenant-home.ts (server)
   notifications.ts                notify() with dedupe keys, tenantLink()/staffLink() (D36)
@@ -670,6 +672,7 @@ and "031" (legacy drop) mean 034 and 035.
 | Login isolation failure | Middleware only checked `property_slug ===` (singular), not array | `property_slugs.includes(slug)`; access also needs an active `engineers` row |
 | `params.slug` type error | Next.js 14 pages wrap params in Promise | Always `await params` in page components and API dynamic routes |
 | PDF not available immediately | PDF generation is fire-and-forget after sign-off | Expected — `/api/pdf/[workOrderId]` regenerates on demand |
+| The staff form page's PDF preview is blank or shows a "blocked" icon (production only) | The site's headers forbade framing (`X-Frame-Options: DENY`, `frame-ancestors 'none'` in `vercel.json`), so the browser refused the PDF in the page's frame | `vercel.json` allows the site's own pages only (`SAMEORIGIN`, `frame-ancestors 'self'`); `tests/config/security-headers.test.ts` keeps it that way. `pnpm dev` never reads `vercel.json` |
 | Broken images / 404 on file links | Buckets are private; stored URLs are identifiers | Pass data through `withFileRouteUrls()` (signed-in) or `withSignedFileUrls()` (token pages) |
 | `.contains()` on a `jsonb` column never matches | supabase-js sends a JS array as a Postgres array literal (`cs.{…}`), invalid JSON | Pass a JSON string: `.contains('photo_urls', JSON.stringify([url]))` |
 | Insert/update fails with `work_orders_no_raw_*` / `invitations_no_raw_token` | Code wrote a raw token column | Write `*_token_hash` with `hashToken()` |

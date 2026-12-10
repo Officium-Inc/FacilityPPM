@@ -10,12 +10,15 @@ import { TextStyleKit } from '@tiptap/extension-text-style'
 import Highlight from '@tiptap/extension-highlight'
 import Subscript from '@tiptap/extension-subscript'
 import Superscript from '@tiptap/extension-superscript'
-import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
+import { Table, TableCell, TableHeader, TableRow, TableView } from '@tiptap/extension-table'
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
+import type { EditorView } from '@tiptap/pm/view'
 import Image from '@tiptap/extension-image'
-import { CalendarDays, CheckSquare, Clock, Hash, ListChecks, PenLine, Rows3, ScissorsLineDashed, TextCursorInput, ToggleLeft } from 'lucide-react'
+import { CalendarDays, CheckSquare, Clock, Hash, ListChecks, PenLine, Receipt, Rows3, ScissorsLineDashed, TextCursorInput, ToggleLeft } from 'lucide-react'
 import { PREFILL_LABELS } from '@/lib/forms/builder'
 import { BLOCK_ID_PATTERN, INLINE_FIELD_LABELS, SIGNATURE_KEY_MAX, nextDocumentKey, type InlineFieldKind } from '@/lib/forms/document'
-import { BLOCK_AFTER, INDENT_MAX, INDENT_STEP, LINE_HEIGHT_LIMITS, SPACING_MAX, normalizeColor, pt } from '@/lib/forms/document-style'
+import { BLOCK_AFTER, INDENT_MAX, INDENT_STEP, LINE_HEIGHT_LIMITS, PRICING, SPACING_MAX, TABLE, normalizeColor, pt } from '@/lib/forms/document-style'
+import { formatCentavos, formatQty, pricingTotals, type PricingItem, type PricingOptions, type PricingTax } from '@/lib/forms/pricing'
 import { KEY_PATTERN, type PrefillBinding } from '@/lib/forms/schema'
 import { cn } from '@/lib/utils'
 
@@ -40,17 +43,28 @@ function jsonParse(element: HTMLElement, attribute: string) {
   }
 }
 
-/** The editor's paper settings (the zoom), read by node views that resize things by dragging. */
+interface PaperSettings {
+  /** The zoom, for node views that resize things by dragging. */
+  scale: number
+  /** Opens the items of the pricing table at a position (set by the editor page). */
+  openPricing: ((pos: number) => void) | null
+}
+
+/** The editor's paper settings, shared with the node views. */
 export const PaperStorage = Extension.create({
   name: 'paper',
-  addStorage() {
-    return { scale: 1 }
+  addStorage(): PaperSettings {
+    return { scale: 1, openPricing: null }
   },
 })
 
+export function paperSettings(editor: Editor) {
+  return (editor.storage as unknown as { paper?: PaperSettings }).paper ?? null
+}
+
 export function paperScale(editor: Editor) {
-  const storage = (editor.storage as unknown as { paper?: { scale?: number } }).paper
-  return storage?.scale && storage.scale > 0 ? storage.scale : 1
+  const scale = paperSettings(editor)?.scale
+  return scale && scale > 0 ? scale : 1
 }
 
 // ── The document: page layout and free fields ──────────────────────────────
@@ -189,6 +203,7 @@ function BlockFrame({
   icon: Icon,
   title,
   style,
+  onDoubleClick,
 }: {
   selected: boolean
   staff?: boolean
@@ -196,11 +211,13 @@ function BlockFrame({
   icon: typeof PenLine
   title: string
   style?: React.CSSProperties
+  onDoubleClick?: () => void
 }) {
   return (
     <NodeViewWrapper
       className={cn('relative cursor-pointer rounded-sm outline outline-1 outline-offset-2', staff ? 'bg-sky-50/40 outline-sky-300' : 'bg-green-50/40 outline-green-300', selected && 'outline-2 outline-green-600')}
       style={{ fontFamily: PRINT_FONT, ...style }}
+      onDoubleClick={onDoubleClick}
       data-drag-handle
     >
       <span
@@ -299,6 +316,94 @@ function RepeatingTableView({ node, selected }: ReactNodeViewProps) {
   )
 }
 
+/** The pricing options of a pricing table node (what the editor holds; the server whitelists it). */
+export function pricingOptionsOf(attrs: Record<string, unknown>): PricingOptions {
+  const tax = attrs.tax && typeof attrs.tax === 'object' ? (attrs.tax as PricingTax) : undefined
+  return { items: Array.isArray(attrs.items) ? (attrs.items as PricingItem[]) : [], ...(attrs.discount === true ? { discount: true } : {}), ...(tax ? { tax } : {}) }
+}
+
+/** A pricing table as printed with its starting quantities; double-click to edit its items. */
+function PricingTableView({ node, selected, editor, getPos }: ReactNodeViewProps) {
+  const options = pricingOptionsOf(node.attrs)
+  const totals = pricingTotals(options, undefined)
+  const optional = options.items.some((item) => item.optional)
+  const border = `0.75pt solid ${LINE_COLOR}`
+  const cell: React.CSSProperties = { border, padding: `${pt(3)} ${pt(TABLE.padding)}`, verticalAlign: 'middle' }
+  const right: React.CSSProperties = { ...cell, textAlign: 'right' }
+  const flex = PRICING.columns
+  const total = flex.item + flex.price + flex.qty + flex.amount + (options.discount ? flex.discount : 0)
+  const share = (value: number) => `${(value / total) * 100}%`
+  const summary: Array<[string, number, boolean?]> = [
+    ['Subtotal', totals.subtotal],
+    ...(options.discount ? ([['Discount', -totals.discount]] as Array<[string, number]>) : []),
+    ...(options.tax ? ([[`${options.tax.label} (${formatQty(options.tax.rate)}%)`, totals.tax]] as Array<[string, number]>) : []),
+    ['Total', totals.total, true],
+  ]
+  const open = () => {
+    const pos = typeof getPos === 'function' ? getPos() : undefined
+    if (typeof pos === 'number') paperSettings(editor)?.openPricing?.(pos)
+  }
+  return (
+    <BlockFrame
+      selected={selected}
+      staff={node.attrs.filledBy === 'staff'}
+      icon={Receipt}
+      title={`Pricing table${node.attrs.required ? ' *' : ''}`}
+      style={{ marginBottom: pt(BLOCK_AFTER), fontFamily: 'var(--doc-font)' }}
+      onDoubleClick={open}
+    >
+      <p style={{ fontSize: pt(PRICING.labelSize), fontWeight: 700, margin: `0 0 ${pt(3)}` }}>{String(node.attrs.label)}</p>
+      <table className="w-full border-collapse" style={{ tableLayout: 'fixed', fontSize: 'var(--doc-cell-size)', lineHeight: 1.2, margin: 0 }}>
+        <colgroup>
+          {optional && <col style={{ width: pt(PRICING.box) }} />}
+          <col style={{ width: share(flex.item) }} />
+          <col style={{ width: share(flex.price) }} />
+          <col style={{ width: share(flex.qty) }} />
+          {options.discount && <col style={{ width: share(flex.discount) }} />}
+          <col style={{ width: share(flex.amount) }} />
+        </colgroup>
+        <thead>
+          <tr style={{ backgroundColor: TABLE.headerBackground, fontWeight: 700 }}>
+            {optional && <th style={cell} />}
+            <th style={{ ...cell, textAlign: 'left' }}>Item</th>
+            <th style={right}>Unit price</th>
+            <th style={right}>Qty</th>
+            {options.discount && <th style={right}>Disc.</th>}
+            <th style={right}>Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {totals.lines.map((line) => (
+            <tr key={line.item.id}>
+              {optional && <td style={{ ...cell, textAlign: 'center' }}>{line.item.optional ? <span className="inline-block" style={{ width: pt(8), height: pt(8), border }} /> : null}</td>}
+              <td style={cell}>
+                {line.item.name}
+                {line.item.description && <span className="block whitespace-pre-line" style={{ fontSize: '0.85em', color: PRICING.descriptionColor }}>{line.item.description}</span>}
+              </td>
+              <td style={right}>{formatCentavos(Math.round(line.item.price * 100))}</td>
+              <td style={right}>
+                {formatQty(line.qty)}
+                {line.item.editableQty && <PenLine className="ml-0.5 inline h-2.5 w-2.5 text-green-700" aria-label="the person filling in can change it" />}
+              </td>
+              {options.discount && <td style={right}>{line.item.discount ? `${formatQty(line.item.discount)}%` : ''}</td>}
+              <td style={right}>{line.included ? formatCentavos(line.net) : '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div style={{ width: PRICING.totalsWidth, marginLeft: 'auto', marginTop: pt(3), fontSize: 'var(--doc-cell-size)', lineHeight: 1.2 }}>
+        {summary.map(([label, value, strong]) => (
+          <div key={label} className="flex" style={{ padding: `${pt(1.5)} ${pt(TABLE.padding)}`, ...(strong ? { borderTop: border, fontWeight: 700, marginTop: pt(1) } : {}) }}>
+            <span className="flex-1 text-right" style={strong ? undefined : { color: '#374151' }}>{label}</span>
+            <span className="text-right" style={{ width: '50%' }}>{formatCentavos(value)}</span>
+          </div>
+        ))}
+      </div>
+      {options.items.length === 0 && <p className="text-xs text-red-600">Add at least one item (double-click).</p>}
+    </BlockFrame>
+  )
+}
+
 function blockField(name: string, defaults: Record<string, unknown>, view: React.ComponentType<ReactNodeViewProps>) {
   const attribute = `data-form-${name.toLowerCase()}`
   return Node.create({
@@ -325,6 +430,7 @@ export const RepeatingTableNode = blockField(
   { ...COMMON_DEFAULTS, label: 'Items', columns: [{ label: 'Description', type: 'text', required: true }, { label: 'Quantity', type: 'number' }], maxRows: 10, pdfRows: 5 },
   RepeatingTableView
 )
+export const PricingTableNode = blockField('pricingTable', { ...COMMON_DEFAULTS, label: 'Pricing', items: [], discount: null, tax: null }, PricingTableView)
 
 function PageBreakView({ selected }: ReactNodeViewProps) {
   return (
@@ -470,7 +576,30 @@ export const SizedImage = Image.extend({
   },
 }).configure({ inline: false, allowBase64: false })
 
-// ── Tables: borders on/off, cell colour ─────────────────────────────────────
+// ── Tables: borders on/off, cell colour, width and position, row heights ────
+
+/** A narrower table's width (percent of the line) and position, on the wrapper the table fills. */
+function applyTableBox(wrapper: HTMLElement, node: ProseMirrorNode) {
+  const width = Number(node.attrs.width)
+  const narrow = Number.isFinite(width) && width > 0 && width < 100
+  wrapper.style.width = narrow ? `${width}%` : ''
+  wrapper.style.marginLeft = narrow && (node.attrs.align === 'center' || node.attrs.align === 'right') ? 'auto' : ''
+  wrapper.style.marginRight = narrow && node.attrs.align === 'center' ? 'auto' : ''
+}
+
+/** Tiptap's table view (column widths, the resize handles) with the table's width and position applied. */
+class FormTableView extends TableView {
+  constructor(node: ProseMirrorNode, cellMinWidth: number, view?: EditorView, HTMLAttributes?: Record<string, unknown>) {
+    super(node, cellMinWidth, view, HTMLAttributes)
+    applyTableBox(this.dom, node)
+  }
+
+  update(node: ProseMirrorNode) {
+    if (!super.update(node)) return false
+    applyTableBox(this.dom, node)
+    return true
+  }
+}
 
 export const FormTable = Table.extend({
   addAttributes() {
@@ -481,9 +610,36 @@ export const FormTable = Table.extend({
         parseHTML: (element) => ((element as HTMLElement).getAttribute('data-borders') === 'none' ? 'none' : null),
         renderHTML: (attributes) => (attributes.borders === 'none' ? { 'data-borders': 'none' } : {}),
       },
+      width: {
+        default: null,
+        parseHTML: (element) => Number.parseInt((element as HTMLElement).getAttribute('data-width') ?? '', 10) || null,
+        renderHTML: (attributes) => (attributes.width ? { 'data-width': attributes.width } : {}),
+      },
+      align: {
+        default: null,
+        parseHTML: (element) => {
+          const value = (element as HTMLElement).getAttribute('data-align')
+          return value === 'center' || value === 'right' ? value : null
+        },
+        renderHTML: (attributes) => (attributes.align ? { 'data-align': attributes.align } : {}),
+      },
     }
   },
-}).configure({ resizable: true, lastColumnResizable: false })
+}).configure({ resizable: true, lastColumnResizable: false, View: FormTableView })
+
+/** Rows with a least height (pt), set by dragging the line under the row. */
+export const FormTableRow = TableRow.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      height: {
+        default: null,
+        parseHTML: (element) => Number.parseFloat((element as HTMLElement).getAttribute('data-height') ?? '') || null,
+        renderHTML: (attributes) => (attributes.height ? { 'data-height': attributes.height, style: `height: ${pt(Number(attributes.height))}` } : {}),
+      },
+    }
+  },
+})
 
 const cellBackground = {
   background: {
@@ -594,7 +750,7 @@ export function shiftIndent(editor: Editor, delta: number) {
 
 // ── Unique keys ─────────────────────────────────────────────────────────────
 
-export const KEYED_NODES = new Set(['field', 'longText', 'acknowledgement', 'signatureBlock', 'repeatingTable'])
+export const KEYED_NODES = new Set(['field', 'longText', 'acknowledgement', 'signatureBlock', 'repeatingTable', 'pricingTable'])
 
 function partsOf(type: string, key: string) {
   return type === 'signatureBlock' ? [key, `${key}_name`, `${key}_date`] : [key]
@@ -663,6 +819,7 @@ export const TOP_LEVEL_TYPES = [
   'acknowledgement',
   'signatureBlock',
   'repeatingTable',
+  'pricingTable',
   'notice',
   'horizontalRule',
   'pageBreak',
@@ -747,7 +904,7 @@ export function documentEditorExtensions() {
     Superscript,
     ParagraphFormat,
     FormTable,
-    TableRow,
+    FormTableRow,
     FormTableHeader,
     FormTableCell,
     SizedImage,
@@ -758,6 +915,7 @@ export function documentEditorExtensions() {
     AcknowledgementNode,
     SignatureBlockNode,
     RepeatingTableNode,
+    PricingTableNode,
     PageBreakNode,
     NoticeNode,
     ColumnsNode,

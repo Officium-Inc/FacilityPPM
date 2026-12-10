@@ -1,9 +1,10 @@
 'use client'
 
-import { AlignCenter, AlignLeft, AlignRight, Move, Plus, Trash2, Type, X } from 'lucide-react'
+import { AlignCenter, AlignLeft, AlignRight, ListPlus, Move, Plus, Trash2, Type, X } from 'lucide-react'
 import { PREFILL_LABELS, prefillsFor } from '@/lib/forms/builder'
 import { FLOATING_KINDS, FLOATING_LABELS, INLINE_FIELD_KINDS, INLINE_FIELD_LABELS, type FloatingKind, type InlineFieldKind } from '@/lib/forms/document'
 import { FONT_SIZES } from '@/lib/forms/document-style'
+import { DEFAULT_TAX, PRICING_LIMITS, formatCentavos, pricingTotals, type PricingItem, type PricingTax } from '@/lib/forms/pricing'
 import { PREFILL_BINDINGS, SCHEMA_LIMITS, type Condition, type PrefillBinding } from '@/lib/forms/schema'
 import { cn } from '@/lib/utils'
 
@@ -33,8 +34,12 @@ interface Props {
   onChange: (patch: Record<string, unknown>) => void
   onDelete: () => void
   onClose: () => void
-  /** Moves a field between the text and free placement (shown for in-text fields and free fields). */
+  /** Moves a field between the text and free placement (shown for in-text fields, field blocks and free fields). */
   onConvert?: () => void
+  /** Why the field can't be moved into the text (e.g. a signature key too long for a block). */
+  convertBlocked?: string
+  /** Opens the items of a pricing table. */
+  onEditPricing?: () => void
 }
 
 const INPUT = 'w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-green-500'
@@ -46,6 +51,7 @@ const TITLES: Record<string, string> = {
   acknowledgement: 'Acknowledgement',
   signatureBlock: 'Signature',
   repeatingTable: 'Repeating table',
+  pricingTable: 'Pricing table',
   token: 'Merge field',
   controlNo: 'Control number',
   image: 'Image',
@@ -139,7 +145,87 @@ function ConditionEditor({ value, targets, onChange }: { value: unknown; targets
   )
 }
 
-export default function FieldProperties({ selected, targets, onChange, onDelete, onClose, onConvert }: Props) {
+/**
+ * A signature as a block (a line with the printed name and date, in the text) or as a field (a box placed freely,
+ * like PandaDoc's); switching keeps its label, key and settings.
+ */
+function SignatureSwitch({ floating, onConvert, blocked }: { floating: boolean; onConvert: () => void; blocked?: string }) {
+  const options = [
+    { id: 'block', label: 'Signature block', active: !floating, disabled: Boolean(blocked) },
+    { id: 'field', label: 'Signature field', active: floating, disabled: false },
+  ]
+  return (
+    <div>
+      <div className="grid grid-cols-2 gap-1 rounded-lg bg-gray-100 p-0.5" role="group" aria-label="Signature style">
+        {options.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            aria-pressed={option.active}
+            disabled={option.disabled && !option.active}
+            onClick={() => {
+              if (!option.active) onConvert()
+            }}
+            className={cn('rounded-md px-2 py-1.5 text-xs font-medium disabled:opacity-40', option.active ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900')}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      <p className="mt-1 text-xs text-gray-400">
+        {floating
+          ? blocked ?? 'A box placed anywhere on the page. Its printed name and date are free fields too.'
+          : 'A signature line in the text, with the printed name and date under it.'}
+      </p>
+    </div>
+  )
+}
+
+/** A pricing table's settings: its items (in a dialog), the discount column and the tax line. */
+function PricingSettings({ attrs, onChange, onEditPricing }: { attrs: Record<string, unknown>; onChange: Props['onChange']; onEditPricing?: () => void }) {
+  const items = Array.isArray(attrs.items) ? (attrs.items as PricingItem[]) : []
+  const tax = attrs.tax && typeof attrs.tax === 'object' ? (attrs.tax as PricingTax) : null
+  const totals = pricingTotals({ items, ...(attrs.discount === true ? { discount: true } : {}), ...(tax ? { tax } : {}) }, undefined)
+  return (
+    <div className="space-y-3">
+      <div className="rounded-md border border-gray-200 p-2.5">
+        <p className="text-sm text-gray-700">
+          {items.length} item{items.length === 1 ? '' : 's'} · total <span className="font-semibold">{formatCentavos(totals.total)}</span>
+        </p>
+        <p className="text-xs text-gray-400">With the starting quantities{items.some((item) => item.optional) ? ' and optional items as ticked at the start' : ''}.</p>
+        {onEditPricing && (
+          <button type="button" className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-700 hover:border-green-400 hover:bg-green-50 hover:text-green-800" onClick={onEditPricing}>
+            <ListPlus className="h-4 w-4" aria-hidden="true" /> Edit items…
+          </button>
+        )}
+      </div>
+      <Check label="Discount column" hint="A discount in percent per item" checked={attrs.discount === true} onChange={(value) => onChange({ discount: value ? true : null })} />
+      <Check label="Tax line" hint="Added to the subtotal after discounts" checked={Boolean(tax)} onChange={(value) => onChange({ tax: value ? DEFAULT_TAX : null })} />
+      {tax && (
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className={LABEL}>Tax name</label>
+            <input className={INPUT} maxLength={PRICING_LIMITS.taxLabel} value={tax.label} onChange={(event) => onChange({ tax: { ...tax, label: event.target.value } })} />
+          </div>
+          <div>
+            <label className={LABEL}>Rate (%)</label>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              step="any"
+              className={INPUT}
+              value={tax.rate}
+              onChange={(event) => onChange({ tax: { ...tax, rate: Math.min(100, Math.max(0, Number(event.target.value) || 0)) } })}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function FieldProperties({ selected, targets, onChange, onDelete, onClose, onConvert, convertBlocked, onEditPricing }: Props) {
   const { name, attrs } = selected
   const keyed = typeof attrs.key === 'string' && attrs.key
   const isFloating = name === 'floating'
@@ -158,15 +244,18 @@ export default function FieldProperties({ selected, targets, onChange, onDelete,
   const staff = attrs.filledBy === 'staff'
   const columns = Array.isArray(attrs.columns) ? (attrs.columns as Array<{ label: string; type: 'text' | 'number'; required?: boolean }>) : []
   const otherTargets = targets.filter((target) => target.key !== attrs.key)
+  const signature = name === 'signatureBlock' || (isFloating && floatingKind === 'signature')
 
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-gray-900">{TITLES[name] ?? 'Selection'}</h3>
+        <h3 className="text-sm font-semibold text-gray-900">{signature ? 'Signature' : TITLES[name] ?? 'Selection'}</h3>
         <button type="button" className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700" aria-label="Close properties" onClick={onClose}>
           <X className="h-4 w-4" />
         </button>
       </div>
+
+      {signature && onConvert && <SignatureSwitch floating={isFloating} onConvert={onConvert} blocked={convertBlocked} />}
 
       {name === 'token' && (
         <div>
@@ -408,6 +497,8 @@ export default function FieldProperties({ selected, targets, onChange, onDelete,
             </div>
           )}
 
+          {name === 'pricingTable' && <PricingSettings attrs={attrs} onChange={onChange} onEditPricing={onEditPricing} />}
+
           {prefills.length > 0 && !staff && (
             <div>
               <label className={LABEL}>Fill in automatically</label>
@@ -445,12 +536,20 @@ export default function FieldProperties({ selected, targets, onChange, onDelete,
         </>
       )}
 
-      {onConvert && (
+      {onConvert && !signature && (
         <button
           type="button"
-          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-700 hover:border-green-400 hover:bg-green-50 hover:text-green-800"
+          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-700 hover:border-green-400 hover:bg-green-50 hover:text-green-800 disabled:opacity-40"
           onClick={onConvert}
-          title={isFloating ? 'Put the field back into the text, at the end of its paragraph (a checkbox, signature or long text becomes a block)' : 'Lift the field off its line and place it freely where it is'}
+          disabled={Boolean(convertBlocked)}
+          title={
+            convertBlocked ??
+            (isFloating
+              ? 'Put the field back into the text, at the end of its paragraph (a checkbox or long text becomes a block)'
+              : name === 'field'
+                ? 'Lift the field off its line and place it freely where it is'
+                : 'Place the field freely where the block is; its text stays on the page')
+          }
         >
           {isFloating ? <Type className="h-4 w-4" aria-hidden="true" /> : <Move className="h-4 w-4" aria-hidden="true" />}
           {isFloating ? 'Put in the text' : 'Place freely on the page'}

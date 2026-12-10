@@ -9,6 +9,7 @@ import {
   type PrefillBinding,
 } from './schema'
 import { PREFILL_LABELS } from './builder'
+import { parsePricing, type PricingOptions } from './pricing'
 import {
   DEFAULT_LAYOUT,
   FLOATING_LIMITS,
@@ -20,6 +21,7 @@ import {
   LINE_HEIGHT_LIMITS,
   MARGIN_LIMITS,
   SPACING_MAX,
+  TABLE_SIZE,
   normalizeColor,
   normalizeFontFamily,
   parseFontSize,
@@ -152,13 +154,18 @@ export interface DocTableCell {
 
 export interface DocTableRow {
   type: 'tableRow'
+  /** `height`: the row's least height in pt (taller when its text needs it). */
+  attrs?: { height?: number }
   content: DocTableCell[]
 }
 
 export interface DocTable {
   type: 'table'
-  /** `borders: 'none'` hides the grid (all borders is the default). */
-  attrs?: DocBlockId & { borders?: 'none' }
+  /**
+   * `borders: 'none'` hides the grid (all borders is the default); `width`: percent of the line (100, the default,
+   * is left out); `align`: where a narrower table sits (left is the default).
+   */
+  attrs?: DocBlockId & { borders?: 'none'; width?: number; align?: 'center' | 'right' }
   content: DocTableRow[]
 }
 
@@ -193,6 +200,12 @@ export interface DocRepeatingTable {
       /** Rows printed on the PDF (empty rows are lines to fill by hand). */
       pdfRows: number
     }
+}
+
+/** A pricing table (lib/forms/pricing.ts): items and prices set here; the answer holds quantities and choices. */
+export interface DocPricingTable {
+  type: 'pricingTable'
+  attrs: FieldCommon & DocBlockId & PricingOptions
 }
 
 export interface DocNotice {
@@ -266,6 +279,7 @@ export type DocFlowBlock =
   | DocAcknowledgement
   | DocSignatureBlock
   | DocRepeatingTable
+  | DocPricingTable
   | DocNotice
   | DocHorizontalRule
 export type DocBlock = DocFlowBlock | DocColumns | DocPageBreak
@@ -689,6 +703,7 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
     const rawRows = (Array.isArray(node.content) ? node.content : []).filter((row): row is Record<string, unknown> => isObject(row) && row.type === 'tableRow')
     for (const [rowIndex, row] of rawRows.entries()) {
       count()
+      const rowHeight = isObject(row.attrs) ? numberIn(row.attrs.height, TABLE_SIZE.rowHeight.min, TABLE_SIZE.rowHeight.max) : undefined
       const cells: DocTableCell[] = []
       for (const cell of Array.isArray(row.content) ? row.content : []) {
         if (!isObject(cell) || (cell.type !== 'tableCell' && cell.type !== 'tableHeader')) continue
@@ -709,7 +724,7 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
         }
         cells.push({ type: cell.type, ...(Object.keys(kept).length ? { attrs: kept } : {}), content: cellContent(cell.content, depth + 2) })
       }
-      rows.push({ type: 'tableRow', content: cells })
+      rows.push({ type: 'tableRow', ...(rowHeight !== undefined ? { attrs: { height: rowHeight } } : {}), content: cells })
     }
     // Rows whose cells are all covered by merged cells above are kept (they are part of the grid); empty tables go
     if (!rows.some((row) => row.content.length)) return null
@@ -721,7 +736,16 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
       for (let missing = grid.columns - grid.covered[index]; missing > 0; missing--) row.content.push({ type: 'tableCell', content: [{ type: 'paragraph' }] })
     })
     const attrs = isObject(node.attrs) ? node.attrs : {}
-    return { type: 'table', ...(attrs.borders === 'none' ? { attrs: { borders: 'none' } } : {}), content: rows }
+    // A narrower table keeps its width and position; full width (the default) is left out
+    const width = numberIn(attrs.width, TABLE_SIZE.width.min, TABLE_SIZE.width.max, 1)
+    const narrow = width !== undefined && width < TABLE_SIZE.width.max
+    const align = attrs.align === 'center' || attrs.align === 'right' ? attrs.align : null
+    const kept: NonNullable<DocTable['attrs']> = {
+      ...(attrs.borders === 'none' ? { borders: 'none' as const } : {}),
+      ...(narrow ? { width } : {}),
+      ...(narrow && align ? { align } : {}),
+    }
+    return { type: 'table', ...(Object.keys(kept).length ? { attrs: kept } : {}), content: rows }
   }
 
   function flowBlock(node: Record<string, unknown>, depth: number): DocFlowBlock | DocFlowBlock[] | null {
@@ -784,6 +808,13 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
         const maxRows = Number.isInteger(attrs.maxRows) ? Math.min(SCHEMA_LIMITS.rows, Math.max(1, attrs.maxRows as number)) : 10
         const pdfRows = Number.isInteger(attrs.pdfRows) ? Math.min(maxRows, Math.max(1, attrs.pdfRows as number)) : Math.min(maxRows, 5)
         return { type: 'repeatingTable', attrs: { ...base, columns, maxRows, pdfRows } }
+      }
+      case 'pricingTable': {
+        const base = common(attrs)
+        claim(base.key, base.label)
+        const parsed = parsePricing(attrs)
+        if ('error' in parsed) throw new DocumentError(`${base.label}: ${parsed.error}`)
+        return { type: 'pricingTable', attrs: { ...base, ...parsed.options } }
       }
       case 'notice': {
         const content = textBlocks(node.content, depth + 1)
@@ -1039,6 +1070,11 @@ export function extractDocumentFields(document: FormDocument): FormField[] {
         })
         break
       }
+      case 'pricingTable': {
+        const { id: _id, ...field } = node.attrs
+        fields.push({ ...field, type: 'pricing' })
+        break
+      }
     }
   }
   for (const block of document.content) {
@@ -1129,6 +1165,9 @@ export function documentFromFields(schema: Pick<FormSchema, 'fields'>): FormDocu
         break
       case 'signature':
         if (field.key.length <= SIGNATURE_KEY_MAX) content.push({ type: 'signatureBlock', attrs: { ...base, withName: false, withDate: false } })
+        break
+      case 'pricing':
+        content.push({ type: 'pricingTable', attrs: { ...base, items: field.items, ...(field.discount ? { discount: true } : {}), ...(field.tax ? { tax: field.tax } : {}) } })
         break
       default: {
         const attrs: InlineFieldAttrs = {
