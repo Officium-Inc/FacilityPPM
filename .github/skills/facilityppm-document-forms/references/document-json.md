@@ -1,78 +1,114 @@
 # Document form JSON: what the server keeps
 
-The whitelist implemented by `parseFormDocument()` in `lib/forms/document.ts`, as of the full-screen editor
-(2026-12). The code is the source of truth; update this file when you change the parser.
+The whitelist implemented by `parseFormDocument()` in `lib/forms/document.ts`, as of the Word-like rework
+(2026-12-10). The code is the source of truth; update this file when you change the parser.
 
 ## Contents
-- Structure
-- Inline nodes
+- Structure and document attributes
+- Page layout
+- Free (floating) fields
+- Inline nodes and marks
 - Block nodes
 - Common field attributes
 - Limits
 - Fields extracted from a document
 
-## Structure
+## Structure and document attributes
 
 ```
-doc
-├── flow blocks (below)
-├── columns        exactly 2 `column`s, each holding flow blocks (no columns or page breaks inside)
-└── pageBreak      top level only
+doc  attrs: { layout?, floating? }
+├── flow blocks (below)          top-level ones may carry attrs.id (block id)
+├── columns                      exactly 2 `column`s, each holding flow blocks (no columns or page breaks inside)
+└── pageBreak                    top level only
 ```
+
+- `attrs.layout`: the page layout (below). Absent = `LEGACY_LAYOUT` (older documents); kept in full when present.
+- `attrs.floating`: free fields (below), left out when empty.
+- Block ids: `BLOCK_ID_PATTERN` (`b` + 1–10 lower-case letters/digits), on top-level blocks only, unique; invalid or
+  repeated ids are dropped, nested ids are never kept.
 
 Unknown block nodes become a paragraph holding their inline content; unknown inline nodes are replaced by their
-content; unknown marks and attributes are dropped. Empty paragraphs at the end of the document are removed. A
-document must have at least one field.
+content; unknown marks and attributes are dropped. Empty paragraphs at the end are removed, except one a free field
+is pinned to. A document must have at least one field.
 
-## Inline nodes
+## Page layout
+
+`parseDocumentLayout()`: `margins` `{top, right, bottom, left}` in pt (18–144, each missing value from
+`DEFAULT_LAYOUT`), `font` (a catalog family; others → Arimo), `fontSize` (6–72 pt), `lineHeight` (1–3, step 0.05),
+`paragraphAfter` (0–48 pt), `header` / `footer` (`{left?, center?, right?}`, each ≤ 120 characters, empty parts
+dropped, tokens `{page}` `{pages}` `{form}` `{controlNo}` filled when printing). The paper (`schema.page`) and the
+control number label (`schema.serial`) stay outside the document.
+
+## Free (floating) fields
+
+Each `{ anchor, x, y, w, h, kind, attrs }`:
+
+| Key | Kept |
+|---|---|
+| `anchor` | an existing block id; otherwise the first block (given an id if it has none) |
+| `x` | 0–1200 pt from the content box's left |
+| `y` | −200–4000 pt from the anchor block's top |
+| `w`, `h` | 10–1200 / 10–1000 pt (defaults per kind: `FLOATING_SIZES`) |
+| `kind` | `FLOATING_KINDS`: the inline kinds, `checkbox`, `signature`, `longText` (unknown → `text`) |
+| `attrs` | common field attributes; the kind's options as for inline fields (prefill, format, number limits, choices — required for `select`); `statement` (checkbox); `fontSize` (6–72 pt) |
+
+Keys share the form's key space (`claim()`): a free field's key may not repeat any other key, and `t_…` is reserved.
+
+## Inline nodes and marks
 
 | Node | Kept attributes |
 |---|---|
-| `text` | `text`; marks `bold`, `italic`, `underline` only |
+| `text` | `text`; marks below |
 | `hardBreak` | none |
-| `field` | common attributes + `kind` (`text`, `number`, `date`, `time`, `datetime`, `select`, `yes_no`; unknown → `text`), `size` (`short` / `long`; `medium` is the default and left out), `prefill` (a `PREFILL_BINDINGS` value; not for staff fields), `format` (`email` / `phone`, text only), `integer` / `min` / `max` (number only), `options` (select: required, non-empty, at most `SCHEMA_LIMITS.options`) |
-| `token` | `binding` (a `PREFILL_BINDINGS` value; otherwise dropped). Value stored under `tokenKey(binding)` = `t_<binding with . → _>`; repeats share one key |
-| `controlNo` | none (prints the form's control number) |
+| `field` | common attributes + `kind` (`text`, `number`, `date`, `time`, `datetime`, `select`, `yes_no`; unknown → `text`), `size` (`short` / `long`; `medium` left out), `prefill` (not for staff fields), `format` (`email` / `phone`), `integer` / `min` / `max`, `options` (select: required, at most `SCHEMA_LIMITS.options`) |
+| `token` | `binding` (a `PREFILL_BINDINGS` value; otherwise dropped); value under `tokenKey(binding)` |
+| `controlNo` | none |
+
+Marks (sorted into `MARK_ORDER`): `textStyle` `{fontFamily (catalog, CSS names mapped), fontSize ('Npt', 6–72;
+px converted), color (#rrggbb; rgb() converted)}` (dropped when nothing valid is left), `highlight` `{color?}`,
+`bold`, `italic`, `underline`, `strike`, `superscript`, `subscript` (never both raised and lowered: subscript is
+dropped).
 
 ## Block nodes
 
 | Node | Kept attributes / content |
 |---|---|
-| `paragraph` | `textAlign` (`center`, `right`, `justify`; `left` left out); inline content |
-| `heading` | `level` 1–3 (anything else → 2), `textAlign` |
-| `bulletList`, `orderedList` | `listItem`s of paragraphs and lists (headings become paragraphs); `start` > 1 kept (ordered, at most 10000) |
-| `table` | `tableRow` → `tableCell` / `tableHeader` with `colspan` (≤ 12) and `colwidth`; `rowspan` is dropped; cells hold paragraphs and lists; short rows are padded to the widest row |
-| `image` | `src` only if `normalizeImage(src)` accepts it (the template's own `img-*` upload; otherwise the image is removed), `alt` (≤ 200), `width` 10–100 % (100 left out) |
-| `longText` | common attributes + `lines` 2–12 (default 3), `prefill` (not for staff fields) |
-| `acknowledgement` | common attributes + `statement` (≤ `SCHEMA_LIMITS.statement`, defaults to the label) |
-| `signatureBlock` | common attributes + `withName` (default true), `withDate` (true only when set), `caption` (≤ 120); key ≤ `SIGNATURE_KEY_MAX` |
-| `repeatingTable` | common attributes + `columns` (1 to `SCHEMA_LIMITS.columns`; `label`, `type` `text` / `number`, `required`), `maxRows` (1 to `SCHEMA_LIMITS.rows`, default 10), `pdfRows` (1 to `maxRows`, default min(maxRows, 5)) |
-| `notice` | paragraphs, headings and lists |
-| `horizontalRule` | none |
+| `paragraph` | `textAlign` (`center`, `right`, `justify`), `lineHeight` (1–3), `spaceBefore` / `spaceAfter` (0–48 pt), `indent` (1–8 steps of 36 pt), `id`; inline content |
+| `heading` | `level` 1–3 (else 2) + the paragraph formatting, `id` |
+| `bulletList`, `orderedList` | `listItem`s of paragraphs and lists (headings become paragraphs); `start` > 1 (ordered, ≤ 10000); `id` |
+| `table` | `borders: 'none'` (all borders is the default), `id`; `tableRow` → `tableCell` / `tableHeader` with `colspan` (≤ 12), `rowspan` (≤ the rows left), `colwidth`, `background` (#rrggbb); cells hold paragraphs and lists; rows are padded to the grid width counting merged cells (`tableGrid()`; renderers use `tableSlots()` and `tableColumnWidths()`) |
+| `image` | `src` only if `normalizeImage(src)` accepts it (else removed), `alt` (≤ 200), `width` 10–100 % (100 left out), `align` (`left` / `right`; centre left out), `id` |
+| `longText` | common attributes + `lines` 2–12 (default 3), `prefill`, `id` |
+| `acknowledgement` | common attributes + `statement`, `id` |
+| `signatureBlock` | common attributes + `withName` (default true), `withDate` (true only when set), `caption` (≤ 120), `id`; key ≤ `SIGNATURE_KEY_MAX` |
+| `repeatingTable` | common attributes + `columns` (1 to `SCHEMA_LIMITS.columns`), `maxRows`, `pdfRows`, `id` |
+| `notice` | paragraphs, headings and lists; `id` |
+| `horizontalRule`, `pageBreak`, `columns` | `id` |
 
 ## Common field attributes
 
-`key` (`KEY_PATTERN`, not starting with `t_`, unique across the form including signature parts and tokens),
-`label` (≤ `SCHEMA_LIMITS.label`, default "Untitled field"), `help` (≤ `SCHEMA_LIMITS.help`), `required` (only
-`true` is kept), `requiredIf` (a `Condition`: `{ anyYes: [...] }`, `{ equals: { key, value } }` or
-`{ filled: key }`; it must name other fields of the same form), `filledBy: 'staff'` (tenant is the default and
-left out).
+`key` (`KEY_PATTERN`, not `t_…`, unique across the form including signature parts, tokens and free fields),
+`label` (≤ `SCHEMA_LIMITS.label`, default "Untitled field"), `help`, `required` (only `true` kept), `requiredIf`
+(a `Condition` naming other fields of the form), `filledBy: 'staff'` (tenant is the default and left out). Block ids
+are never copied into fields.
 
 ## Limits
 
-`DOCUMENT_LIMITS`: depth 12, 6000 nodes, 60000 characters, 10 images, 150 fields, tables up to 60 rows and 12
-columns, colspan 12. The stored schema is also capped at 256 KB by CHECK constraints on
+`DOCUMENT_LIMITS`: depth 12, 6000 nodes, 60000 characters, 10 images, 150 fields (free fields included), tables up
+to 60 rows and 12 columns, colspan 12. The stored schema is also capped at 256 KB by CHECK constraints on
 `form_templates.draft_schema` and `form_template_versions.schema` (migration 031).
 
 ## Fields extracted from a document
 
-`extractDocumentFields()` walks the document in reading order:
+`extractDocumentFields()` walks the top-level blocks in order; after each block come the free fields pinned to it,
+top to bottom, then left to right (`floatingByAnchor()`).
 
-| Node | Field(s) |
+| Source | Field(s) |
 |---|---|
-| `field` | `text` (maxLength 200, `format`), `number`, `date`, `time`, `datetime`, `select` (options become `o1`, `o2`, …), `yes_no` |
+| `field` (in the text or a free field of that kind) | `text` (maxLength 200, `format`), `number`, `date`, `time`, `datetime`, `select` (options `o1`, `o2`, …), `yes_no` |
 | `token` | `text` with `prefill: binding`, maxLength 500 (once per binding) |
-| `longText` | `textarea`, maxLength 4000, `lines` |
-| `acknowledgement` | `checkbox` with `statement` |
+| `longText` (block or free) | `textarea`, maxLength 4000, `lines` (free: one per 16 pt of height, 2–12) |
+| `acknowledgement` / free `checkbox` | `checkbox` with `statement` (free: the label when none) |
 | `signatureBlock` | `signature` under `key`; `<key>_name` `text` (prefill `member.name` unless staff) when `withName`; `<key>_date` `date` (prefill `today` unless staff) when `withDate` |
+| free `signature` | `signature` |
 | `repeatingTable` | `table` with columns `c1`, `c2`, …, `maxRows`, `pdfRows` |

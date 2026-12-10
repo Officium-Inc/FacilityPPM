@@ -9,6 +9,24 @@ import {
   type PrefillBinding,
 } from './schema'
 import { PREFILL_LABELS } from './builder'
+import {
+  DEFAULT_LAYOUT,
+  FLOATING_LIMITS,
+  FLOATING_MIN,
+  FLOATING_SIZES,
+  FONT_SIZE_LIMITS,
+  HEADER_TEXT_MAX,
+  INDENT_MAX,
+  LINE_HEIGHT_LIMITS,
+  MARGIN_LIMITS,
+  SPACING_MAX,
+  normalizeColor,
+  normalizeFontFamily,
+  parseFontSize,
+  type DocumentLayout,
+  type FontFamily,
+  type HeaderFooter,
+} from './document-style'
 
 /**
  * Document forms (D38): a custom form written as a document — headings, text, lists, tables, images, notices —
@@ -21,13 +39,36 @@ import { PREFILL_LABELS } from './builder'
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
-export type DocMarkType = 'bold' | 'italic' | 'underline'
+export type DocMarkType = 'bold' | 'italic' | 'underline' | 'strike' | 'superscript' | 'subscript'
 export type DocAlign = 'left' | 'center' | 'right' | 'justify'
+
+/** Text style: a catalog font, a size (`'14pt'`) and a colour (`#rrggbb`). */
+export interface DocTextStyle {
+  fontFamily?: FontFamily
+  fontSize?: string
+  color?: string
+}
+
+export type DocMark = { type: DocMarkType } | { type: 'highlight'; attrs?: { color: string } } | { type: 'textStyle'; attrs: DocTextStyle }
 
 export interface DocText {
   type: 'text'
   text: string
-  marks?: Array<{ type: DocMarkType }>
+  marks?: DocMark[]
+}
+
+/** The id of a top-level block (free fields are pinned to it). */
+export interface DocBlockId {
+  id?: string
+}
+
+/** Paragraph formatting: alignment, line spacing, space before/after (pt) and indent steps. */
+export interface DocBlockFormat {
+  textAlign?: DocAlign
+  lineHeight?: number
+  spaceBefore?: number
+  spaceAfter?: number
+  indent?: number
 }
 
 export interface DocHardBreak {
@@ -81,13 +122,13 @@ export type DocInline = DocText | DocHardBreak | DocField | DocToken | DocContro
 
 export interface DocParagraph {
   type: 'paragraph'
-  attrs?: { textAlign?: DocAlign }
+  attrs?: DocBlockFormat & DocBlockId
   content?: DocInline[]
 }
 
 export interface DocHeading {
   type: 'heading'
-  attrs: { level: 1 | 2 | 3; textAlign?: DocAlign }
+  attrs: DocBlockFormat & DocBlockId & { level: 1 | 2 | 3 }
   content?: DocInline[]
 }
 
@@ -98,13 +139,14 @@ export interface DocListItem {
 
 export interface DocList {
   type: 'bulletList' | 'orderedList'
-  attrs?: { start?: number }
+  attrs?: DocBlockId & { start?: number }
   content: DocListItem[]
 }
 
 export interface DocTableCell {
   type: 'tableCell' | 'tableHeader'
-  attrs?: { colspan?: number; colwidth?: number[] }
+  /** `background`: `#rrggbb`. */
+  attrs?: { colspan?: number; rowspan?: number; colwidth?: number[]; background?: string }
   content: Array<DocParagraph | DocList>
 }
 
@@ -115,43 +157,47 @@ export interface DocTableRow {
 
 export interface DocTable {
   type: 'table'
+  /** `borders: 'none'` hides the grid (all borders is the default). */
+  attrs?: DocBlockId & { borders?: 'none' }
   content: DocTableRow[]
 }
 
 export interface DocImage {
   type: 'image'
-  /** `width`: percent of the line (10–100). */
-  attrs: { src: string; alt?: string; width?: number }
+  /** `width`: percent of the line (10–100); `align`: left or right (centre is the default). */
+  attrs: DocBlockId & { src: string; alt?: string; width?: number; align?: 'left' | 'right' }
 }
 
 export interface DocLongText {
   type: 'longText'
-  attrs: FieldCommon & { lines?: number; prefill?: PrefillBinding }
+  attrs: FieldCommon & DocBlockId & { lines?: number; prefill?: PrefillBinding }
 }
 
 export interface DocAcknowledgement {
   type: 'acknowledgement'
-  attrs: FieldCommon & { statement: string }
+  attrs: FieldCommon & DocBlockId & { statement: string }
 }
 
 export interface DocSignatureBlock {
   type: 'signatureBlock'
   /** Fields: `key` (signature), `key_name` (printed name) and `key_date` when asked for. */
-  attrs: FieldCommon & { withName: boolean; withDate: boolean; caption?: string }
+  attrs: FieldCommon & DocBlockId & { withName: boolean; withDate: boolean; caption?: string }
 }
 
 export interface DocRepeatingTable {
   type: 'repeatingTable'
-  attrs: FieldCommon & {
-    columns: Array<{ label: string; type: 'text' | 'number'; required?: boolean }>
-    maxRows: number
-    /** Rows printed on the PDF (empty rows are lines to fill by hand). */
-    pdfRows: number
-  }
+  attrs: FieldCommon &
+    DocBlockId & {
+      columns: Array<{ label: string; type: 'text' | 'number'; required?: boolean }>
+      maxRows: number
+      /** Rows printed on the PDF (empty rows are lines to fill by hand). */
+      pdfRows: number
+    }
 }
 
 export interface DocNotice {
   type: 'notice'
+  attrs?: DocBlockId
   content: DocTextBlock[]
 }
 
@@ -162,15 +208,51 @@ export interface DocColumn {
 
 export interface DocColumns {
   type: 'columns'
+  attrs?: DocBlockId
   content: [DocColumn, DocColumn]
 }
 
 export interface DocHorizontalRule {
   type: 'horizontalRule'
+  attrs?: DocBlockId
 }
 
 export interface DocPageBreak {
   type: 'pageBreak'
+  attrs?: DocBlockId
+}
+
+// ── Free (floating) fields ──────────────────────────────────────────────────
+
+/** Kinds of fields that can be placed freely on the page. */
+export const FLOATING_KINDS = [...INLINE_FIELD_KINDS, 'checkbox', 'signature', 'longText'] as const
+export type FloatingKind = (typeof FLOATING_KINDS)[number]
+
+export interface FloatingAttrs extends FieldCommon {
+  prefill?: PrefillBinding
+  format?: 'email' | 'phone'
+  options?: string[]
+  min?: number
+  max?: number
+  integer?: boolean
+  /** Text size in the box (pt); the layout's size when absent. */
+  fontSize?: number
+  /** A checkbox's statement (shown on reviews and in the list view). */
+  statement?: string
+}
+
+/**
+ * A field placed freely on the page: a box of `w` × `h` pt whose top-left corner is `x`, `y` pt from the top-left of
+ * its anchor block (in the content box, so margins don't count).
+ */
+export interface FloatingField {
+  anchor: string
+  x: number
+  y: number
+  w: number
+  h: number
+  kind: FloatingKind
+  attrs: FloatingAttrs
 }
 
 /** Text blocks (allowed in notices). */
@@ -190,6 +272,11 @@ export type DocBlock = DocFlowBlock | DocColumns | DocPageBreak
 
 export interface FormDocument {
   type: 'doc'
+  /**
+   * `layout`: page layout (margins, default font, header/footer); without it the document uses LEGACY_LAYOUT.
+   * `floating`: free-placed fields, pinned to top-level blocks by their `id`.
+   */
+  attrs?: { layout?: DocumentLayout; floating?: FloatingField[] }
   content: DocBlock[]
 }
 
@@ -213,6 +300,8 @@ export const INLINE_FIELD_LABELS: Record<InlineFieldKind, string> = {
   select: 'Choice',
   yes_no: 'Yes / No',
 }
+
+export const FLOATING_LABELS: Record<FloatingKind, string> = { ...INLINE_FIELD_LABELS, checkbox: 'Checkbox', signature: 'Signature', longText: 'Long text' }
 
 // ── Keys ────────────────────────────────────────────────────────────────────
 
@@ -258,6 +347,129 @@ function conditionOf(value: unknown): Condition | undefined {
   }
   if (typeof value.filled === 'string' && KEY_PATTERN.test(value.filled)) return { filled: value.filled }
   return undefined
+}
+
+/** Block ids: `b` and up to 10 lower-case letters or digits. */
+export const BLOCK_ID_PATTERN = /^b[a-z0-9]{1,10}$/
+
+/** A finite number clamped to [min, max] and rounded to `step`, or undefined. */
+function numberIn(value: unknown, min: number, max: number, step = 0.5): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
+  // toFixed: 23 × 0.05 is 1.1500000000000001 in floating point
+  return Math.min(max, Math.max(min, Number((Math.round(value / step) * step).toFixed(4))))
+}
+
+/** Marks in one order, whatever order the editor or a paste gave them. */
+const MARK_ORDER = ['textStyle', 'highlight', 'bold', 'italic', 'underline', 'strike', 'superscript', 'subscript']
+
+/** Paragraph formatting kept on paragraphs and headings (defaults left out). */
+function blockFormatOf(attrs: unknown): DocBlockFormat {
+  if (!isObject(attrs)) return {}
+  const format: DocBlockFormat = {}
+  if (typeof attrs.textAlign === 'string' && ALIGNS.has(attrs.textAlign) && attrs.textAlign !== 'left') format.textAlign = attrs.textAlign as DocAlign
+  const lineHeight = numberIn(attrs.lineHeight, LINE_HEIGHT_LIMITS.min, LINE_HEIGHT_LIMITS.max, 0.05)
+  if (lineHeight !== undefined) format.lineHeight = lineHeight
+  const before = numberIn(attrs.spaceBefore, 0, SPACING_MAX)
+  if (before !== undefined) format.spaceBefore = before
+  const after = numberIn(attrs.spaceAfter, 0, SPACING_MAX)
+  if (after !== undefined) format.spaceAfter = after
+  const indent = numberIn(attrs.indent, 0, INDENT_MAX, 1)
+  if (indent) format.indent = indent
+  return format
+}
+
+function headerFooterOf(value: unknown): HeaderFooter | undefined {
+  if (!isObject(value)) return undefined
+  const line: HeaderFooter = {}
+  for (const side of ['left', 'center', 'right'] as const) {
+    const part = text(value[side], HEADER_TEXT_MAX)
+    if (part) line[side] = part
+  }
+  return Object.keys(line).length ? line : undefined
+}
+
+/** A document's page layout, kept in full when given (missing values take the defaults), or undefined. */
+export function parseDocumentLayout(value: unknown): DocumentLayout | undefined {
+  if (!isObject(value)) return undefined
+  const margins = isObject(value.margins) ? value.margins : {}
+  const margin = (side: keyof DocumentLayout['margins']) => numberIn(margins[side], MARGIN_LIMITS.min, MARGIN_LIMITS.max) ?? DEFAULT_LAYOUT.margins[side]
+  const header = headerFooterOf(value.header)
+  const footer = headerFooterOf(value.footer)
+  return {
+    margins: { top: margin('top'), right: margin('right'), bottom: margin('bottom'), left: margin('left') },
+    font: normalizeFontFamily(value.font) ?? DEFAULT_LAYOUT.font,
+    fontSize: parseFontSize(value.fontSize) ?? DEFAULT_LAYOUT.fontSize,
+    lineHeight: numberIn(value.lineHeight, LINE_HEIGHT_LIMITS.min, LINE_HEIGHT_LIMITS.max, 0.05) ?? DEFAULT_LAYOUT.lineHeight,
+    paragraphAfter: numberIn(value.paragraphAfter, 0, SPACING_MAX) ?? DEFAULT_LAYOUT.paragraphAfter,
+    ...(header ? { header } : {}),
+    ...(footer ? { footer } : {}),
+  }
+}
+
+// ── Table grids ─────────────────────────────────────────────────────────────
+
+/**
+ * One cell position of a table row, in column order. A merged cell (rowspan) appears in each row it covers:
+ * `first` in its own row, then as the continuation in the rows below (`last` in its bottom row).
+ */
+export interface TableSlot {
+  col: number
+  colspan: number
+  rowspan: number
+  cell: DocTableCell
+  first: boolean
+  last: boolean
+}
+
+function placeCells(rows: DocTableRow[]) {
+  const occupied: boolean[][] = rows.map(() => [])
+  const slots: TableSlot[][] = rows.map(() => [])
+  rows.forEach((row, r) => {
+    let col = 0
+    for (const cell of row.content) {
+      while (occupied[r][col]) col += 1
+      const colspan = Math.max(1, cell.attrs?.colspan ?? 1)
+      const rowspan = Math.max(1, Math.min(cell.attrs?.rowspan ?? 1, rows.length - r))
+      for (let dr = 0; dr < rowspan; dr++) {
+        for (let dc = 0; dc < colspan; dc++) occupied[r + dr][col + dc] = true
+        slots[r + dr].push({ col, colspan, rowspan, cell, first: dr === 0, last: dr === rowspan - 1 })
+      }
+      col += colspan
+    }
+  })
+  for (const row of slots) row.sort((a, b) => a.col - b.col)
+  return { occupied, slots }
+}
+
+/** The number of columns of a table and how many each row covers (its cells plus merged cells from above). */
+export function tableGrid(rows: DocTableRow[]) {
+  const { occupied } = placeCells(rows)
+  return { columns: Math.max(0, ...occupied.map((cols) => cols.length)), covered: occupied.map((cols) => cols.filter(Boolean).length) }
+}
+
+/** The cells of each row in column order, merged cells repeated in the rows they cover. */
+export function tableSlots(table: DocTable): TableSlot[][] {
+  return placeCells(table.content).slots
+}
+
+/**
+ * Relative column widths of a table: the editor's column widths where set, the average of the others where not
+ * (the screen and the PDF both stretch the table to the line's width in these proportions).
+ */
+export function tableColumnWidths(table: DocTable): number[] {
+  const slots = tableSlots(table)
+  const columns = Math.max(0, ...slots.map((row) => row.reduce((end, slot) => Math.max(end, slot.col + slot.colspan), 0)))
+  const widths: number[] = Array.from({ length: columns }, () => 0)
+  for (const row of slots) {
+    for (const slot of row) {
+      if (!slot.first) continue
+      const given = slot.cell.attrs?.colwidth ?? []
+      for (let i = 0; i < slot.colspan; i++) if (given[i] && !widths[slot.col + i]) widths[slot.col + i] = given[i]
+    }
+  }
+  const known = widths.filter((width) => width > 0)
+  const fallback = known.length ? known.reduce((sum, width) => sum + width, 0) / known.length : 1
+  return widths.map((width) => (width > 0 ? width : fallback))
 }
 
 export interface DocumentParseOptions {
@@ -307,13 +519,61 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
 
   function marksOf(raw: unknown): DocText['marks'] {
     if (!Array.isArray(raw)) return undefined
-    const marks: Array<{ type: DocMarkType }> = []
+    const marks: DocMark[] = []
+    const has = (type: string) => marks.some((mark) => mark.type === type)
     for (const mark of raw) {
-      if (isObject(mark) && (mark.type === 'bold' || mark.type === 'italic' || mark.type === 'underline') && !marks.some((m) => m.type === mark.type)) {
-        marks.push({ type: mark.type })
+      if (!isObject(mark) || typeof mark.type !== 'string' || has(mark.type)) continue
+      switch (mark.type) {
+        case 'bold':
+        case 'italic':
+        case 'underline':
+        case 'strike':
+        case 'superscript':
+        case 'subscript':
+          marks.push({ type: mark.type })
+          break
+        case 'highlight': {
+          const color = normalizeColor(isObject(mark.attrs) ? mark.attrs.color : null)
+          marks.push(color ? { type: 'highlight', attrs: { color } } : { type: 'highlight' })
+          break
+        }
+        case 'textStyle': {
+          const attrs = isObject(mark.attrs) ? mark.attrs : {}
+          const style: DocTextStyle = {}
+          const fontFamily = normalizeFontFamily(attrs.fontFamily)
+          if (fontFamily) style.fontFamily = fontFamily
+          const fontSize = parseFontSize(attrs.fontSize)
+          if (fontSize !== null) style.fontSize = `${fontSize}pt`
+          const color = normalizeColor(attrs.color)
+          if (color) style.color = color
+          if (Object.keys(style).length) marks.push({ type: 'textStyle', attrs: style })
+          break
+        }
       }
     }
+    // A text can't be both raised and lowered
+    if (has('superscript') && has('subscript')) marks.splice(marks.findIndex((mark) => mark.type === 'subscript'), 1)
+    marks.sort((a, b) => MARK_ORDER.indexOf(a.type) - MARK_ORDER.indexOf(b.type))
     return marks.length ? marks : undefined
+  }
+
+  /** The options of a field kind: prefill (not for staff fields), format, number limits, choices. */
+  function kindOptions(kind: InlineFieldKind | 'longText', attrs: Record<string, unknown>, base: FieldCommon) {
+    const options: Pick<InlineFieldAttrs, 'prefill' | 'format' | 'integer' | 'min' | 'max' | 'options'> = {}
+    const prefill = prefillOf(attrs.prefill)
+    if (prefill && base.filledBy !== 'staff') options.prefill = prefill
+    if (kind === 'text' && (attrs.format === 'email' || attrs.format === 'phone')) options.format = attrs.format
+    if (kind === 'number') {
+      if (attrs.integer === true) options.integer = true
+      if (typeof attrs.min === 'number' && Number.isFinite(attrs.min)) options.min = attrs.min
+      if (typeof attrs.max === 'number' && Number.isFinite(attrs.max)) options.max = attrs.max
+    }
+    if (kind === 'select') {
+      const choices = Array.isArray(attrs.options) ? attrs.options.map((option) => text(option, 120)).filter(Boolean).slice(0, SCHEMA_LIMITS.options) : []
+      if (choices.length === 0) throw new DocumentError(`Add the choices of "${base.label}".`)
+      options.options = choices
+    }
+    return options
   }
 
   function inlineField(attrs: Record<string, unknown>): DocField {
@@ -323,19 +583,7 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
     const field: InlineFieldAttrs = { ...base, kind }
     // Medium is the default width (left out, so documents compare equal after a trip through the editor)
     if (attrs.size === 'short' || attrs.size === 'long') field.size = attrs.size
-    const prefill = prefillOf(attrs.prefill)
-    if (prefill && base.filledBy !== 'staff') field.prefill = prefill
-    if (kind === 'text' && (attrs.format === 'email' || attrs.format === 'phone')) field.format = attrs.format
-    if (kind === 'number') {
-      if (attrs.integer === true) field.integer = true
-      if (typeof attrs.min === 'number' && Number.isFinite(attrs.min)) field.min = attrs.min
-      if (typeof attrs.max === 'number' && Number.isFinite(attrs.max)) field.max = attrs.max
-    }
-    if (kind === 'select') {
-      const options = Array.isArray(attrs.options) ? attrs.options.map((option) => text(option, 120)).filter(Boolean).slice(0, SCHEMA_LIMITS.options) : []
-      if (options.length === 0) throw new DocumentError(`Add the choices of "${base.label}".`)
-      field.options = options
-    }
+    Object.assign(field, kindOptions(kind, attrs, base))
     return { type: 'field', attrs: field }
   }
 
@@ -384,15 +632,10 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
     return out
   }
 
-  function alignOf(attrs: unknown): DocAlign | undefined {
-    const value = isObject(attrs) ? attrs.textAlign : undefined
-    return typeof value === 'string' && ALIGNS.has(value) && value !== 'left' ? (value as DocAlign) : undefined
-  }
-
   function paragraph(node: Record<string, unknown>, depth: number): DocParagraph {
     const content = inline(node.content, depth + 1)
-    const textAlign = alignOf(node.attrs)
-    return { type: 'paragraph', ...(textAlign ? { attrs: { textAlign } } : {}), ...(content.length ? { content } : {}) }
+    const format = blockFormatOf(node.attrs)
+    return { type: 'paragraph', ...(Object.keys(format).length ? { attrs: format } : {}), ...(content.length ? { content } : {}) }
   }
 
   function list(node: Record<string, unknown>, depth: number): DocList | null {
@@ -421,9 +664,8 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
       if (node.type === 'paragraph') out.push(paragraph(node, depth))
       else if (node.type === 'heading') {
         const level = isObject(node.attrs) && (node.attrs.level === 1 || node.attrs.level === 3) ? node.attrs.level : 2
-        const textAlign = alignOf(node.attrs)
         const content = inline(node.content, depth + 1)
-        out.push({ type: 'heading', attrs: { level: level as 1 | 2 | 3, ...(textAlign ? { textAlign } : {}) }, ...(content.length ? { content } : {}) })
+        out.push({ type: 'heading', attrs: { level: level as 1 | 2 | 3, ...blockFormatOf(node.attrs) }, ...(content.length ? { content } : {}) })
       } else if (node.type === 'bulletList' || node.type === 'orderedList') {
         const parsed = list(node, depth)
         if (parsed) out.push(parsed)
@@ -444,8 +686,8 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
 
   function table(node: Record<string, unknown>, depth: number): DocTable | null {
     const rows: DocTableRow[] = []
-    for (const row of Array.isArray(node.content) ? node.content : []) {
-      if (!isObject(row) || row.type !== 'tableRow') continue
+    const rawRows = (Array.isArray(node.content) ? node.content : []).filter((row): row is Record<string, unknown> => isObject(row) && row.type === 'tableRow')
+    for (const [rowIndex, row] of rawRows.entries()) {
       count()
       const cells: DocTableCell[] = []
       for (const cell of Array.isArray(row.content) ? row.content : []) {
@@ -453,26 +695,33 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
         count()
         const attrs = isObject(cell.attrs) ? cell.attrs : {}
         const colspan = Number.isInteger(attrs.colspan) ? Math.min(DOCUMENT_LIMITS.colspan, Math.max(1, attrs.colspan as number)) : 1
+        // A merged cell never reaches past the last row
+        const rowspan = Number.isInteger(attrs.rowspan) ? Math.min(rawRows.length - rowIndex, DOCUMENT_LIMITS.tableRows, Math.max(1, attrs.rowspan as number)) : 1
         const colwidth = Array.isArray(attrs.colwidth)
           ? attrs.colwidth.filter((width): width is number => typeof width === 'number' && Number.isFinite(width) && width > 0).map((width) => Math.min(2000, Math.round(width)))
           : []
-        // Rows spanning several lines are not kept: each row is laid out on its own (rowspan → 1)
-        cells.push({
-          type: cell.type,
-          ...(colspan > 1 || colwidth.length ? { attrs: { ...(colspan > 1 ? { colspan } : {}), ...(colwidth.length ? { colwidth } : {}) } } : {}),
-          content: cellContent(cell.content, depth + 2),
-        })
+        const background = normalizeColor(attrs.background)
+        const kept = {
+          ...(colspan > 1 ? { colspan } : {}),
+          ...(rowspan > 1 ? { rowspan } : {}),
+          ...(colwidth.length ? { colwidth } : {}),
+          ...(background ? { background } : {}),
+        }
+        cells.push({ type: cell.type, ...(Object.keys(kept).length ? { attrs: kept } : {}), content: cellContent(cell.content, depth + 2) })
       }
-      if (cells.length) rows.push({ type: 'tableRow', content: cells })
+      rows.push({ type: 'tableRow', content: cells })
     }
-    if (!rows.length) return null
+    // Rows whose cells are all covered by merged cells above are kept (they are part of the grid); empty tables go
+    if (!rows.some((row) => row.content.length)) return null
     if (rows.length > DOCUMENT_LIMITS.tableRows) throw new DocumentError(`A table can have at most ${DOCUMENT_LIMITS.tableRows} rows.`)
-    const width = (row: DocTableRow) => row.content.reduce((sum, cell) => sum + (cell.attrs?.colspan ?? 1), 0)
-    const columns = Math.max(...rows.map(width))
-    if (columns > DOCUMENT_LIMITS.tableColumns) throw new DocumentError(`A table can have at most ${DOCUMENT_LIMITS.tableColumns} columns.`)
-    // Every row spans the same number of columns
-    for (const row of rows) for (let missing = columns - width(row); missing > 0; missing--) row.content.push({ type: 'tableCell', content: [{ type: 'paragraph' }] })
-    return { type: 'table', content: rows }
+    const grid = tableGrid(rows)
+    if (grid.columns > DOCUMENT_LIMITS.tableColumns) throw new DocumentError(`A table can have at most ${DOCUMENT_LIMITS.tableColumns} columns.`)
+    // Every row covers the same number of columns (cells merged from rows above count)
+    rows.forEach((row, index) => {
+      for (let missing = grid.columns - grid.covered[index]; missing > 0; missing--) row.content.push({ type: 'tableCell', content: [{ type: 'paragraph' }] })
+    })
+    const attrs = isObject(node.attrs) ? node.attrs : {}
+    return { type: 'table', ...(attrs.borders === 'none' ? { attrs: { borders: 'none' } } : {}), content: rows }
   }
 
   function flowBlock(node: Record<string, unknown>, depth: number): DocFlowBlock | DocFlowBlock[] | null {
@@ -492,7 +741,8 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
         if (images > DOCUMENT_LIMITS.images) throw new DocumentError(`Add at most ${DOCUMENT_LIMITS.images} images.`)
         const alt = text(attrs.alt, 200)
         const width = typeof attrs.width === 'number' && Number.isFinite(attrs.width) ? Math.min(100, Math.max(10, Math.round(attrs.width))) : undefined
-        return { type: 'image', attrs: { src, ...(alt ? { alt } : {}), ...(width && width !== 100 ? { width } : {}) } }
+        const align = attrs.align === 'left' || attrs.align === 'right' ? attrs.align : undefined
+        return { type: 'image', attrs: { src, ...(alt ? { alt } : {}), ...(width && width !== 100 ? { width } : {}), ...(align ? { align } : {}) } }
       }
       case 'longText': {
         const base = common(attrs)
@@ -563,12 +813,15 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
     return out
   }
 
+  const ids = new Set<string>()
+
   function blocks(raw: unknown): DocBlock[] {
     if (!Array.isArray(raw)) return []
     const out: DocBlock[] = []
     for (const node of raw) {
       if (!isObject(node)) continue
       count()
+      const before = out.length
       if (node.type === 'pageBreak') {
         out.push({ type: 'pageBreak' })
       } else if (node.type === 'columns') {
@@ -585,15 +838,72 @@ export function parseFormDocument(value: unknown, options: DocumentParseOptions 
         if (Array.isArray(block)) out.push(...block)
         else if (block) out.push(block)
       }
+      // The block's id (free fields are pinned to it), kept on the block it became when valid and not taken
+      const id = isObject(node.attrs) ? node.attrs.id : undefined
+      if (out.length > before && typeof id === 'string' && BLOCK_ID_PATTERN.test(id) && !ids.has(id)) {
+        ids.add(id)
+        const block = out[before] as unknown as { attrs?: Record<string, unknown> }
+        block.attrs = { ...(block.attrs ?? {}), id }
+      }
+    }
+    return out
+  }
+
+  function floatingFields(raw: Array<Record<string, unknown>>, content: DocBlock[]): FloatingField[] {
+    if (!raw.length) return []
+    if (!content.length) throw new DocumentError('Free fields need something on the page to be placed on.')
+    // Fields whose block is gone are pinned to the first block (which gets an id if it has none)
+    let first = (content[0].attrs as DocBlockId | undefined)?.id
+    if (!first) {
+      let n = 1
+      while (ids.has(`b${n}`)) n += 1
+      first = `b${n}`
+      ids.add(first)
+      const block = content[0] as unknown as { attrs?: Record<string, unknown> }
+      block.attrs = { ...(block.attrs ?? {}), id: first }
+    }
+    const out: FloatingField[] = []
+    for (const item of raw.slice(0, DOCUMENT_LIMITS.fields)) {
+      count()
+      const kind = (FLOATING_KINDS as readonly string[]).includes(item.kind as string) ? (item.kind as FloatingKind) : 'text'
+      const attrs = isObject(item.attrs) ? item.attrs : {}
+      const base = common(attrs)
+      claim(base.key, base.label)
+      const field: FloatingAttrs = { ...base }
+      if (kind !== 'checkbox' && kind !== 'signature') Object.assign(field, kindOptions(kind === 'longText' ? 'longText' : kind, attrs, base))
+      if (kind === 'checkbox') {
+        const statement = text(attrs.statement, SCHEMA_LIMITS.statement)
+        if (statement) field.statement = statement
+      }
+      const fontSize = numberIn(attrs.fontSize, FONT_SIZE_LIMITS.min, FONT_SIZE_LIMITS.max)
+      if (fontSize !== undefined) field.fontSize = fontSize
+      const size = FLOATING_SIZES[kind]
+      out.push({
+        anchor: typeof item.anchor === 'string' && ids.has(item.anchor) ? item.anchor : first,
+        x: numberIn(item.x, 0, FLOATING_LIMITS.x) ?? 0,
+        y: numberIn(item.y, FLOATING_LIMITS.yMin, FLOATING_LIMITS.yMax) ?? 0,
+        w: numberIn(item.w, FLOATING_MIN.w, FLOATING_LIMITS.w) ?? size.w,
+        h: numberIn(item.h, FLOATING_MIN.h, FLOATING_LIMITS.h) ?? size.h,
+        kind,
+        attrs: field,
+      })
     }
     return out
   }
 
   try {
+    const docAttrs = isObject(value.attrs) ? value.attrs : {}
+    const rawFloating = Array.isArray(docAttrs.floating) ? docAttrs.floating.filter(isObject) : []
+    const anchors = new Set(rawFloating.map((item) => item.anchor).filter((anchor): anchor is string => typeof anchor === 'string'))
     const content = blocks(value.content)
-    // The editor always leaves an empty paragraph at the end
-    while (content.length && content[content.length - 1].type === 'paragraph' && !(content[content.length - 1] as DocParagraph).content) content.pop()
-    const document: FormDocument = { type: 'doc', content }
+    // The editor always leaves an empty paragraph at the end (kept when a free field is pinned to it)
+    const isLoose = (block: DocBlock | undefined) =>
+      block?.type === 'paragraph' && !block.content && !(block.attrs?.id && anchors.has(block.attrs.id))
+    while (content.length && isLoose(content[content.length - 1])) content.pop()
+    const layout = parseDocumentLayout(docAttrs.layout)
+    const floating = floatingFields(rawFloating, content)
+    const documentAttrs = { ...(layout ? { layout } : {}), ...(floating.length ? { floating } : {}) }
+    const document: FormDocument = { type: 'doc', ...(Object.keys(documentAttrs).length ? { attrs: documentAttrs } : {}), content }
     const fields = extractDocumentFields(document)
     if (fields.length === 0) throw new DocumentError('Add at least one field to the form.')
     if (fields.length > DOCUMENT_LIMITS.fields) throw new DocumentError(`A form can have at most ${DOCUMENT_LIMITS.fields} fields.`)
@@ -640,11 +950,38 @@ function fieldFromInline(attrs: InlineFieldAttrs): FormField {
   }
 }
 
-/** The fields of a document, in reading order: what is validated, prefilled and stored (D38). */
+/** The form field of a free (floating) field. Long text boxes get one line per 16pt of height. */
+function floatingFormField(item: FloatingField): FormField {
+  const { fontSize: _fontSize, statement, prefill, format, options, min, max, integer, ...base } = item.attrs
+  switch (item.kind) {
+    case 'checkbox':
+      return { ...base, type: 'checkbox', statement: statement || base.label }
+    case 'signature':
+      return { ...base, type: 'signature' }
+    case 'longText':
+      return { ...base, type: 'textarea', maxLength: 4000, lines: Math.min(12, Math.max(2, Math.round(item.h / 16))), ...(prefill ? { prefill } : {}) }
+    default:
+      return fieldFromInline({ ...base, kind: item.kind, prefill, format, options, min, max, integer })
+  }
+}
+
+/** The free fields pinned to each block, in reading order (top to bottom, then left to right). */
+export function floatingByAnchor(document: FormDocument) {
+  const map = new Map<string, FloatingField[]>()
+  for (const item of document.attrs?.floating ?? []) map.set(item.anchor, [...(map.get(item.anchor) ?? []), item])
+  for (const items of map.values()) items.sort((a, b) => a.y - b.y || a.x - b.x)
+  return map
+}
+
+/**
+ * The fields of a document, in reading order: what is validated, prefilled and stored (D38). Free fields follow the
+ * fields of the block they are pinned to.
+ */
 export function extractDocumentFields(document: FormDocument): FormField[] {
   const fields: FormField[] = []
   const tokens = new Set<string>()
-  walkDocument(document, (node) => {
+  const floating = floatingByAnchor(document)
+  const visit = (node: DocBlock | DocInline | DocColumn | DocListItem | DocTableRow | DocTableCell) => {
     switch (node.type) {
       case 'field':
         fields.push(fieldFromInline(node.attrs))
@@ -657,15 +994,17 @@ export function extractDocumentFields(document: FormDocument): FormField[] {
         break
       }
       case 'longText': {
-        const { lines, prefill, ...base } = node.attrs
+        const { lines, prefill, id: _id, ...base } = node.attrs
         fields.push({ ...base, type: 'textarea', maxLength: 4000, lines: lines ?? 3, ...(prefill ? { prefill } : {}) })
         break
       }
-      case 'acknowledgement':
-        fields.push({ ...node.attrs, type: 'checkbox' })
+      case 'acknowledgement': {
+        const { id: _id, ...attrs } = node.attrs
+        fields.push({ ...attrs, type: 'checkbox' })
         break
+      }
       case 'signatureBlock': {
-        const { withName, withDate, caption: _caption, ...base } = node.attrs
+        const { withName, withDate, caption: _caption, id: _id, ...base } = node.attrs
         const keys = signatureKeys(base.key)
         fields.push({ ...base, type: 'signature' })
         if (withName) {
@@ -690,7 +1029,7 @@ export function extractDocumentFields(document: FormDocument): FormField[] {
         break
       }
       case 'repeatingTable': {
-        const { columns, maxRows, pdfRows, ...base } = node.attrs
+        const { columns, maxRows, pdfRows, id: _id, ...base } = node.attrs
         fields.push({
           ...base,
           type: 'table',
@@ -701,13 +1040,20 @@ export function extractDocumentFields(document: FormDocument): FormField[] {
         break
       }
     }
-  })
+  }
+  for (const block of document.content) {
+    walkDocument({ type: 'doc', content: [block] }, visit)
+    const id = (block.attrs as DocBlockId | undefined)?.id
+    for (const item of (id && floating.get(id)) || []) fields.push(floatingFormField(item))
+  }
   return fields
 }
 
-/** Keys in use (fields, signature parts, tokens), for the editor's new-key and paste handling. */
-export function documentKeys(document: { content?: unknown }) {
+/** Keys in use (fields, signature parts, tokens, free fields), for the editor's new-key and paste handling. */
+export function documentKeys(document: { content?: unknown; attrs?: unknown }) {
   const keys = new Set<string>()
+  const floating = isObject(document.attrs) && Array.isArray(document.attrs.floating) ? document.attrs.floating : []
+  for (const item of floating) if (isObject(item) && isObject(item.attrs) && typeof item.attrs.key === 'string' && item.attrs.key) keys.add(item.attrs.key)
   const visit = (node: unknown) => {
     if (!isObject(node)) return
     const attrs = isObject(node.attrs) ? node.attrs : {}
@@ -741,6 +1087,7 @@ const textOf = (value: string, bold = false): DocText => (bold ? { type: 'text',
 export function starterDocument(title = 'Request form'): FormDocument {
   return {
     type: 'doc',
+    attrs: { layout: DEFAULT_LAYOUT },
     content: [
       { type: 'heading', attrs: { level: 1, textAlign: 'center' }, content: [textOf(title.slice(0, 200) || 'Request form')] },
       paragraphOf(textOf('Please complete this form and submit it to the property management office.')),
@@ -796,7 +1143,7 @@ export function documentFromFields(schema: Pick<FormSchema, 'fields'>): FormDocu
       }
     }
   }
-  return { type: 'doc', content }
+  return { type: 'doc', attrs: { layout: DEFAULT_LAYOUT }, content }
 }
 
 // ── Schemas of templates ────────────────────────────────────────────────────

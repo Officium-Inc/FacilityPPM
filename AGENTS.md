@@ -43,7 +43,7 @@ changes to routes, pages or config.
 | Email | nodemailer over Gmail (`lib/email.ts`) — invitations, sign-off and cost approval links, receipts, announcements (BCC batches) |
 | Rich text | Tiptap 3: the announcement editor (`components/rich-text/RichTextEditor.tsx`) and the document form editor (`components/forms/document/DocumentEditor.tsx`), each loaded only on its admin page via next/dynamic; stored as JSON, whitelisted by `lib/rich-text/schema.ts` / `lib/forms/document.ts`, rendered without HTML. Import Tiptap core APIs from `@tiptap/react` (it re-exports `@tiptap/core`, which is not a direct dependency) |
 | Scheduler | Supabase pg_cron + pg_net → `/api/cron/dispatch` every 5 minutes (`supabase/ops/schedule_dispatch.sql`) |
-| PDF | `@react-pdf/renderer` (server-side, uploaded to Supabase Storage) |
+| PDF | `@react-pdf/renderer` (server-side, uploaded to Supabase Storage); document forms embed the Office look-alike fonts in `public/fonts/forms` (`lib/forms/pdf-fonts.ts`, traced into the API functions by `next.config.mjs`) |
 | Tests | Vitest (`tests/**`; the config sets the automatic JSX runtime because tsconfig keeps `jsx: preserve`, so tests can render the PDF layouts) |
 | Config | `next.config.mjs` (ESM) — `output: 'standalone'` |
 
@@ -149,10 +149,13 @@ components/
   tenant/home/                    Home feed (infinite scroll, read tracking), side cards, auto refresh
   dashboard/                      MonthCalendar (events), PpmCalendar
   forms/                          FormRenderer (fill in / decide / view), builder/FieldBuilder (field-list forms),
-                                  document/: DocumentEditor (Tiptap, full-screen: field outline, the page at paper size
-                                  with zoom, Fields / Blocks / Properties panel, drag and drop, / menu), PaperPage (paper
-                                  sizes, letterhead; no Tiptap), nodes.tsx
-                                  (custom nodes, unique keys, documentEditorExtensions()), DocumentForm (fill in / view)
+                                  document/: DocumentEditor (Tiptap, full-screen Word/PandaDoc-like workspace: field
+                                  outline, the page at paper size with zoom, Fields / Blocks / Properties panel, drag
+                                  and drop, / menu), DocumentToolbar (fonts, sizes, colours, spacing, tables),
+                                  PageSetupMenu (paper, margins, default font, header/footer), FloatingLayer (free-placed
+                                  fields, block handle and menu, page-end guides), PaperPage (letterhead, header/footer,
+                                  ScaledPaper; no Tiptap), nodes.tsx (custom nodes, marks, block ids, unique keys, image
+                                  corner resize, documentEditorExtensions()), DocumentForm (Page / List view, fill in)
   pdf/forms/                      FormPdf: the four built-in layouts, the generic layout and DocumentFormPdf (document
                                   forms); primitives.tsx: shared styles, letterhead, title row, lines, checkbox, footer
   work-orders/  tenant/  sign-off/  provider/  org/  settings/  pdf/
@@ -205,10 +208,11 @@ lib/
                                   (authorizeAnnouncement, audience), feed.ts (Home feed, comments), dispatch.ts (D35, D36)
   rich-text/                      schema.ts (whitelist parser, plain text), email.ts (escaped email HTML)
   forms/                          schema.ts (fields, validation, prefill, builder whitelist), document.ts (document forms:
-                                  whitelist, field extraction, starters, parseTemplateSchema()), builtin.ts (the 4 forms),
-                                  status.ts (lifecycle), builder.ts, format.ts (client-safe); server.ts
+                                  whitelist, field extraction, free fields, table grids, starters, parseTemplateSchema()),
+                                  document-style.ts (the shared sizes in pt, fonts, layouts, paperVars()), builtin.ts (the
+                                  4 forms), status.ts (lifecycle), builder.ts, format.ts (client-safe); server.ts
                                   (authorizeSubmission, templates, versions), notify.ts, pdf.ts, pdf-server.ts,
-                                  tenant-home.ts (server)
+                                  pdf-fonts.ts (registers the document fonts), tenant-home.ts (server)
   notifications.ts                notify() with dedupe keys, tenantLink()/staffLink() (D36)
   html.ts, time.ts, cron.ts       escapeHtml/safeHref; PHT datetime inputs; CRON_SECRET check
   file-sniff.ts                   Upload type from the file's bytes (never the browser's content type)
@@ -223,6 +227,7 @@ supabase/
   migrations/                     001–030, applied manually in order (see Migrations)
   ops/schedule_dispatch.sql       pg_cron job for /api/cron/dispatch (per environment, not a migration)
   tests/rls_check.sql             RLS verification script for the SQL Editor
+public/fonts/forms/               Document form fonts (static TTF, OFL; sources in README.txt): browser and PDF use the same
 tests/                            Vitest: authz matrix, approval rules, licenses, Org Admin rules, access lists,
                                   storage URLs, tokens, announcements, rich text; helpers/migrations.ts reads the
                                   CATALOG/TEMPLATES/BACKFILL blocks of every migration
@@ -685,6 +690,8 @@ and "031" (legacy drop) mean 034 and 035.
 | A lookup like `value in LABELS` accepts `constructor` / `__proto__` | `in` walks the prototype chain | Check keys with `Object.prototype.hasOwnProperty.call(map, value)` (`isFormStatus`, `isBuiltinFormKey`) |
 | A react-pdf text with a fixed `width` prints over its neighbour | `flex: 0` on top of a style with `flex: 1` collapses the width to nothing in react-pdf | Use the fixed-width `s.valueFixed` style (no flex) with a `width` (`components/pdf/forms/primitives.tsx`) |
 | A label such as "№" or a "✓" is missing from a PDF | The built-in PDF fonts (Helvetica, Times) only have WinAnsi characters | Use ASCII ("No.") or draw it (the checkbox cross is an SVG) |
+| A free-placed field of a document form prints away from where it was placed, or the PDF text wraps differently from the editor | The page was styled outside the shared numbers (Tailwind/px sizes), or a font file is missing at runtime (the log says `font files of … are missing`) | Every document size comes from `lib/forms/document-style.ts` in pt for the editor, `DocumentForm` and the PDF; the fonts ship in `public/fonts/forms`, traced into the API functions by `next.config.mjs` (`outputFileTracingIncludes`) |
+| An older published document form looks different after an update | `LEGACY_LAYOUT` (the layout of documents without one) was changed | Never change `LEGACY_LAYOUT`; change `DEFAULT_LAYOUT` (new documents) instead |
 | A document form saves with "The key … is used twice" | Two field nodes share a key (pasted from elsewhere) | The editor renumbers duplicates (`fixFieldKeys`, `UniqueFieldKeys`); keys starting with `t_` are reserved for merge fields |
 | The Activity Log fills with "form template updated" while someone writes a document form | The editor autosaves the draft (PATCH) about a second after each change | Draft-only changes are logged at most once per 30 minutes per person and template; publishing is always logged |
 | A tenant form was marked "seen" though nobody opened it | Marking on render: link prefetching renders the page | The detail page POSTs `/seen` from the browser after mount (`x-no-progress`); the server ignores the Platform Admin |

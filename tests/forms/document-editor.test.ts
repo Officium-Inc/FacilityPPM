@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { getSchema } from '@tiptap/react'
 import { EditorState } from '@tiptap/pm/state'
-import { documentEditorExtensions, fixFieldKeys } from '@/components/forms/document/nodes'
+import { documentEditorExtensions, fixBlockIds, fixFieldKeys } from '@/components/forms/document/nodes'
 import { parseFormDocument, starterDocument } from '@/lib/forms/document'
-import { IMAGE_OK, SAMPLE_DOCUMENT } from './fixtures'
+import { IMAGE_OK, RICH_DOCUMENT, SAMPLE_DOCUMENT } from './fixtures'
 
 /** The editor's schema, built without a browser (no node views involved). */
 const schema = getSchema(documentEditorExtensions())
@@ -17,7 +17,7 @@ function parsed(value: unknown) {
 
 describe('document editor schema (D38)', () => {
   it('loads every document the server accepts, and gives it back unchanged', () => {
-    for (const source of [SAMPLE_DOCUMENT, starterDocument('Move-in Request')]) {
+    for (const source of [SAMPLE_DOCUMENT, starterDocument('Move-in Request'), RICH_DOCUMENT]) {
       const { document, fields } = parsed(source)
       const node = schema.nodeFromJSON(document)
       node.check()
@@ -43,6 +43,40 @@ describe('document editor schema (D38)', () => {
     const keys = fixed.fields.map((field) => field.key)
     expect(new Set(keys).size).toBe(keys.length)
     expect(keys.slice(0, 2)).toEqual(['a', 'field_1'])
+  })
+
+  it('keeps the key of a free field and renumbers a field in the text that repeats it', () => {
+    const doc = schema.nodeFromJSON({
+      type: 'doc',
+      attrs: { floating: [{ anchor: 'b1', x: 0, y: 0, w: 50, h: 18, kind: 'text', attrs: { key: 'name', label: 'Name' } }] },
+      content: [{ type: 'paragraph', attrs: { id: 'b1' }, content: [{ type: 'field', attrs: { key: 'name', label: 'Pasted' } }] }],
+    })
+    const tr = fixFieldKeys(EditorState.create({ schema, doc }))
+    expect(tr).not.toBeNull()
+    const fixed = parsed(tr!.doc.toJSON())
+    expect(fixed.fields.map((field) => field.key)).toEqual(['field_1', 'name'])
+  })
+
+  it('gives every top-level block its own id and clears ids on nested blocks', () => {
+    const doc = schema.nodeFromJSON({
+      type: 'doc',
+      content: [
+        { type: 'paragraph', attrs: { id: 'bkeep' }, content: [{ type: 'text', text: 'one' }] },
+        { type: 'paragraph', attrs: { id: 'bkeep' }, content: [{ type: 'text', text: 'pasted copy' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'new' }] },
+        { type: 'notice', content: [{ type: 'paragraph', attrs: { id: 'bnested' }, content: [{ type: 'text', text: 'inside' }] }] },
+      ],
+    })
+    const tr = fixBlockIds(EditorState.create({ schema, doc }))
+    expect(tr).not.toBeNull()
+    const ids: unknown[] = []
+    tr!.doc.forEach((node) => ids.push(node.attrs.id))
+    expect(ids[0]).toBe('bkeep')
+    expect(new Set(ids).size).toBe(4)
+    for (const id of ids) expect(id).toMatch(/^b[a-z0-9]{1,10}$/)
+    expect(tr!.doc.child(3).firstChild?.attrs.id).toBeNull()
+    // Already fine: nothing to do
+    expect(fixBlockIds(EditorState.create({ schema, doc: tr!.doc }))).toBeNull()
   })
 
   it('leaves a document with good keys alone', () => {

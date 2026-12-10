@@ -1,11 +1,14 @@
 import React, { type JSXElementConstructor, type ReactElement } from 'react'
 import { renderToBuffer, type DocumentProps } from '@react-pdf/renderer'
 import FormPdf, { type FormPdfProps } from '@/components/pdf/forms/FormPdf'
+import { ensureFormFonts } from './pdf-fonts'
 
 type PdfElement = ReactElement<DocumentProps, string | JSXElementConstructor<unknown>>
 
 /** Renders a tenant form (or a blank form) to PDF bytes. No database access: callers load the data. */
 export async function renderFormPdfBuffer(props: FormPdfProps): Promise<Buffer> {
+  // Document forms print in the same fonts as the editor shows (D38)
+  ensureFormFonts()
   const element = React.createElement(FormPdf, props) as unknown as PdfElement
   return Buffer.from(await renderToBuffer(element))
 }

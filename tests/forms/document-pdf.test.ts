@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseTemplateSchema } from '@/lib/forms/document'
 import { renderFormPdfBuffer } from '@/lib/forms/pdf'
 import { validateFormData } from '@/lib/forms/schema'
-import { IMAGE_OK, META, SAMPLE_DOCUMENT, SIGNATURE } from './fixtures'
+import { IMAGE_OK, META, RICH_DOCUMENT, SAMPLE_DOCUMENT, SIGNATURE } from './fixtures'
 
 const BRANDING = { corporation: 'Example Condominium Corporation', addressLine: '1 Example Street, Taguig', contactLine: 'Tel. 8123 4567' }
 
@@ -16,8 +16,8 @@ function pageCount(buffer: Buffer) {
   return match ? Number(match[1]) : null
 }
 
-function schemaOf(page: Record<string, string> = { size: 'A4' }) {
-  const result = parseTemplateSchema({ layout: 'document', page, serial: { label: 'No.' }, document: SAMPLE_DOCUMENT }, { normalizeImage: (src) => (src === IMAGE_OK ? src : null) })
+function schemaOf(page: Record<string, string> = { size: 'A4' }, document: unknown = SAMPLE_DOCUMENT) {
+  const result = parseTemplateSchema({ layout: 'document', page, serial: { label: 'No.' }, document }, { normalizeImage: (src) => (src === IMAGE_OK ? src : null) })
   if ('error' in result) throw new Error(result.error)
   return result.schema
 }
@@ -68,5 +68,29 @@ describe('document form PDFs (D38)', () => {
     expect(buffer.subarray(0, 5).toString()).toBe('%PDF-')
     expect(mediaBox(buffer)).toEqual([1008, 612])
     expect(pageCount(buffer)).toBeGreaterThanOrEqual(2)
+  }, 30_000)
+
+  it('prints the Word-like features: fonts, header and footer, merged cells, free fields', async () => {
+    const schema = schemaOf({ size: 'A4' }, RICH_DOCUMENT)
+    const { data, errors } = validateFormData(schema, { full_name: 'Ana Santos', agree: true, work: 'Painting', free_sig: SIGNATURE }, { mode: 'submit', actor: 'tenant' })
+    expect(errors).toEqual({})
+    for (const blank of [false, true]) {
+      const buffer = await renderFormPdfBuffer({
+        schema,
+        values: blank ? {} : data,
+        branding: BRANDING,
+        logo: null,
+        blank,
+        meta: { ...META, title: 'Fit-out Permit', controlNo: '0042' },
+        images: { [IMAGE_OK]: SIGNATURE },
+      })
+      const text = buffer.toString('latin1')
+      expect(buffer.subarray(0, 5).toString()).toBe('%PDF-')
+      expect(mediaBox(buffer)).toEqual([595, 842])
+      // The document's own fonts are embedded (the same files the editor shows)
+      expect(text).toMatch(/\/BaseFont \/[A-Z]{6}\+Carlito-Regular/)
+      // The title is a heading (bold) in Tinos
+      expect(text).toMatch(/\/BaseFont \/[A-Z]{6}\+Tinos-Bold/)
+    }
   }, 30_000)
 })

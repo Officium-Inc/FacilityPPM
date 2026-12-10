@@ -104,3 +104,63 @@ export const SAMPLE_DOCUMENT = {
     { type: 'paragraph' },
   ],
 }
+
+/**
+ * A document using the Word-like features: page layout with header and footer, fonts, sizes, colours, highlight,
+ * raised/lowered and struck text, paragraph spacing and indent, a borderless table with a merged, coloured cell, an
+ * aligned image, and free-placed fields pinned to blocks.
+ */
+export const RICH_DOCUMENT = {
+  type: 'doc',
+  attrs: {
+    layout: {
+      margins: { top: 54, right: 54, bottom: 54, left: 54 },
+      font: 'Carlito',
+      fontSize: 11,
+      lineHeight: 1.15,
+      paragraphAfter: 6,
+      header: { left: '{form}', right: 'No. {controlNo}' },
+      footer: { center: 'Page {page} of {pages}' },
+    },
+    floating: [
+      { anchor: 'bname', x: 300, y: 0, w: 14, h: 14, kind: 'checkbox', attrs: { key: 'agree', label: 'Agree', statement: 'I agree to the house rules.' } },
+      { anchor: 'bname', x: 72, y: 0, w: 180, h: 16, kind: 'text', attrs: { key: 'full_name', label: 'Full name', required: true, fontSize: 10 } },
+      { anchor: 'bsign', x: 0, y: 20, w: 180, h: 40, kind: 'signature', attrs: { key: 'free_sig', label: 'Signature', required: true } },
+    ],
+  },
+  content: [
+    {
+      type: 'heading',
+      attrs: { id: 'btitle', level: 1, textAlign: 'center', spaceAfter: 12 },
+      content: [{ type: 'text', text: 'Fit-out Permit', marks: [{ type: 'textStyle', attrs: { fontFamily: 'Tinos', fontSize: '20pt', color: '#1d4ed8' } }] }],
+    },
+    {
+      type: 'paragraph',
+      attrs: { id: 'bname', lineHeight: 1.5, indent: 1 },
+      content: [
+        { type: 'text', text: 'Name:', marks: [{ type: 'bold' }] },
+        { type: 'text', text: ' H' },
+        { type: 'text', text: '2', marks: [{ type: 'subscript' }] },
+        { type: 'text', text: 'O ' },
+        { type: 'text', text: 'old', marks: [{ type: 'strike' }] },
+        { type: 'text', text: ' new', marks: [{ type: 'superscript' }, { type: 'highlight', attrs: { color: '#bbf7d0' } }] },
+      ],
+    },
+    {
+      type: 'table',
+      attrs: { id: 'btable', borders: 'none' },
+      content: [
+        {
+          type: 'tableRow',
+          content: [
+            { type: 'tableHeader', attrs: { rowspan: 2, background: '#fef9c3' }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Area' }] }] },
+            { type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Work' }] }] },
+          ],
+        },
+        { type: 'tableRow', content: [{ type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'field', attrs: { key: 'work', kind: 'text', label: 'Work' } }] }] }] },
+      ],
+    },
+    { type: 'image', attrs: { id: 'bimage', src: IMAGE_OK, width: 40, align: 'right' } },
+    { type: 'paragraph', attrs: { id: 'bsign' }, content: [{ type: 'text', text: 'Sign below.' }] },
+  ],
+}

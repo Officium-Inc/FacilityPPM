@@ -1,40 +1,62 @@
 import React from 'react'
-import { Image, Page, Text, View } from '@react-pdf/renderer'
+import { Image, Page, Line as SvgLine, Svg, Text, View } from '@react-pdf/renderer'
 import {
-  tokenKey,
+  floatingByAnchor,
   signatureKeys,
+  tableColumnWidths,
+  tableSlots,
+  tokenKey,
   type DocAlign,
   type DocBlock,
+  type DocBlockFormat,
   type DocFlowBlock,
   type DocInline,
   type DocList,
+  type DocMark,
   type DocParagraph,
   type DocTable,
   type DocTextBlock,
   type FieldSize,
+  type FloatingField,
 } from '@/lib/forms/document'
+import {
+  BLOCK_AFTER,
+  DEFAULT_HIGHLIGHT,
+  HEADER_STYLE,
+  HEADING_SPACE,
+  INDENT_STEP,
+  LIST,
+  NOTICE,
+  TABLE,
+  blockMarginTop,
+  cellFontSize,
+  cellLineHeight,
+  fillHeaderText,
+  footerBottom,
+  hasHeaderText,
+  headerTop,
+  headingSize,
+  layoutOf,
+  parseFontSize,
+  type DocumentLayout,
+  type FontFamily,
+  type HeaderFooter,
+} from '@/lib/forms/document-style'
 import { formatFormDate, formatFormValue } from '@/lib/forms/format'
+import { pdfFontFamily } from '@/lib/forms/pdf-fonts'
 import type { FormData, FormField } from '@/lib/forms/schema'
 import { CheckBox, Footer, LINE, Letterhead, Ruled, TitleRow, s, type FormPdfProps } from './primitives'
 
 /**
- * Document forms as PDFs (D38): the form's document laid out as written — headings, text with the answers in place
- * (underlined), tables, repeating tables, notices, two columns, signature blocks — under the property letterhead
- * (the document has its own title; the control number is printed top right when the form has one).
- * Blank forms print lines to fill by hand. Page breaks fall where the author put them, and where a page is full.
+ * Document forms as PDFs (D38): the form's document laid out as written — headings, formatted text with the answers
+ * in place (underlined), tables with merged cells, images, notices, two columns, signature blocks, free-placed
+ * fields — under the property letterhead, with the document's margins, fonts, header and footer. Every size comes
+ * from lib/forms/document-style.ts, the numbers the editor and the on-screen form use, so the page matches.
+ * Blank forms print lines to fill by hand. Pages break where the author put a break, and where a page is full.
  */
 
 const BLANKS: Record<FieldSize, string> = { short: '_'.repeat(12), medium: '_'.repeat(22), long: '_'.repeat(38) }
-const HEADING_SIZES = { 1: 15, 2: 12.5, 3: 10.5 } as const
-const BASE = { fontSize: 9.5, lineHeight: 1.45 }
-
-type Marks = Array<{ type: 'bold' | 'italic' | 'underline' }> | undefined
-
-function fontOf(marks: Marks, bold = false) {
-  const isBold = bold || Boolean(marks?.some((mark) => mark.type === 'bold'))
-  const isItalic = Boolean(marks?.some((mark) => mark.type === 'italic'))
-  return isBold && isItalic ? 'Helvetica-BoldOblique' : isBold ? 'Helvetica-Bold' : isItalic ? 'Helvetica-Oblique' : 'Helvetica'
-}
+const ALIGN: Record<DocAlign, 'left' | 'center' | 'right' | 'justify'> = { left: 'left', center: 'center', right: 'right', justify: 'justify' }
 
 interface Context {
   values: FormData
@@ -42,6 +64,14 @@ interface Context {
   fields: Map<string, FormField>
   controlNo: string | null
   images: Record<string, string>
+  layout: DocumentLayout
+}
+
+/** What a run of text inherits: the paragraph's font, size, and bold (headings, header cells). */
+interface RunBase {
+  family: FontFamily
+  fontSize: number
+  bold?: boolean
 }
 
 /** The answer of a field as text, or a blank line when it has none (or on a blank form). */
@@ -51,36 +81,58 @@ function answer(ctx: Context, key: string, size: FieldSize = 'medium') {
   return value || BLANKS[size]
 }
 
-function Inline({ nodes, ctx, bold = false }: { nodes: DocInline[] | undefined; ctx: Context; bold?: boolean }) {
+/** The style of a run of text from its marks. */
+function runStyle(marks: DocMark[] | undefined, base: RunBase) {
+  const has = (type: string) => Boolean(marks?.some((mark) => mark.type === type))
+  const textStyle = marks?.find((mark): mark is Extract<DocMark, { type: 'textStyle' }> => mark.type === 'textStyle')?.attrs
+  const highlight = marks?.find((mark): mark is Extract<DocMark, { type: 'highlight' }> => mark.type === 'highlight')
+  const raised = has('superscript') ? 'super' : has('subscript') ? 'sub' : null
+  const size = (textStyle?.fontSize ? parseFontSize(textStyle.fontSize) : null) ?? base.fontSize
+  const decoration = [has('underline') ? 'underline' : '', has('strike') ? 'line-through' : ''].filter(Boolean).join(' ')
+  return {
+    fontFamily: pdfFontFamily(textStyle?.fontFamily ?? base.family),
+    fontWeight: (base.bold || has('bold') ? 'bold' : 'normal') as 'bold' | 'normal',
+    fontStyle: (has('italic') ? 'italic' : 'normal') as 'italic' | 'normal',
+    fontSize: raised ? size * 0.7 : size,
+    ...(raised ? { verticalAlign: raised as 'super' | 'sub' } : {}),
+    ...(decoration ? { textDecoration: decoration as 'underline' } : {}),
+    ...(textStyle?.color ? { color: textStyle.color } : {}),
+    ...(highlight ? { backgroundColor: highlight.attrs?.color ?? DEFAULT_HIGHLIGHT } : {}),
+  }
+}
+
+function Inline({ nodes, ctx, base }: { nodes: DocInline[] | undefined; ctx: Context; base: RunBase }) {
+  const plain = { fontFamily: pdfFontFamily(base.family), fontWeight: 'normal' as const, fontStyle: 'normal' as const }
   return (
     <>
       {(nodes ?? []).map((node, index) => {
         switch (node.type) {
           case 'text':
             return (
-              <Text key={index} style={{ fontFamily: fontOf(node.marks, bold), ...(node.marks?.some((mark) => mark.type === 'underline') ? { textDecoration: 'underline' } : {}) }}>
+              <Text key={index} style={runStyle(node.marks, base)}>
                 {node.text}
               </Text>
             )
           case 'hardBreak':
             return <Text key={index}>{'\n'}</Text>
           case 'field': {
-            const filled = !ctx.blank && Boolean(ctx.fields.get(node.attrs.key) && formatFormValue(ctx.fields.get(node.attrs.key) as FormField, ctx.values[node.attrs.key]))
+            const field = ctx.fields.get(node.attrs.key)
+            const filled = !ctx.blank && Boolean(field && formatFormValue(field, ctx.values[node.attrs.key]))
             return (
-              <Text key={index} style={filled ? { textDecoration: 'underline', fontFamily: 'Helvetica' } : { fontFamily: 'Helvetica' }}>
+              <Text key={index} style={filled ? { ...plain, textDecoration: 'underline' } : plain}>
                 {` ${answer(ctx, node.attrs.key, node.attrs.size)} `}
               </Text>
             )
           }
           case 'token':
             return (
-              <Text key={index} style={{ fontFamily: fontOf(undefined, bold) }}>
+              <Text key={index} style={runStyle(undefined, base)}>
                 {answer(ctx, tokenKey(node.attrs.binding))}
               </Text>
             )
           case 'controlNo':
             return (
-              <Text key={index} style={{ fontFamily: 'Helvetica-Bold', color: '#a61c1c' }}>
+              <Text key={index} style={{ fontFamily: pdfFontFamily(base.family), fontWeight: 'bold', color: '#a61c1c' }}>
                 {ctx.blank || !ctx.controlNo ? BLANKS.short : ctx.controlNo}
               </Text>
             )
@@ -90,23 +142,37 @@ function Inline({ nodes, ctx, bold = false }: { nodes: DocInline[] | undefined; 
   )
 }
 
-const ALIGN: Record<DocAlign, 'left' | 'center' | 'right' | 'justify'> = { left: 'left', center: 'center', right: 'right', justify: 'justify' }
+/** Paragraph formatting (line spacing, space before/after, indent, alignment) over the layout's defaults. */
+function formatStyle(format: DocBlockFormat | undefined, ctx: Context, defaults: { before: number; after: number; lineHeight?: number }) {
+  return {
+    lineHeight: format?.lineHeight ?? defaults.lineHeight ?? ctx.layout.lineHeight,
+    marginTop: format?.spaceBefore ?? defaults.before,
+    marginBottom: format?.spaceAfter ?? defaults.after,
+    ...(format?.indent ? { marginLeft: format.indent * INDENT_STEP } : {}),
+    textAlign: ALIGN[format?.textAlign ?? 'left'],
+  }
+}
 
-function Paragraph({ node, ctx, compact = false }: { node: DocParagraph; ctx: Context; compact?: boolean }) {
+function Paragraph({ node, ctx, compact = false, flush = false }: { node: DocParagraph; ctx: Context; compact?: boolean; flush?: boolean }) {
+  const base: RunBase = { family: ctx.layout.font, fontSize: ctx.layout.fontSize }
+  const style = formatStyle(node.attrs, ctx, { before: 0, after: flush ? 0 : compact ? LIST.itemGap : ctx.layout.paragraphAfter })
   return (
-    <Text style={{ ...BASE, marginBottom: compact ? 2 : 6, textAlign: ALIGN[node.attrs?.textAlign ?? 'left'] }}>
-      {node.content?.length ? <Inline nodes={node.content} ctx={ctx} /> : ' '}
+    <Text style={{ fontFamily: pdfFontFamily(base.family), fontSize: base.fontSize, ...style }}>
+      {node.content?.length ? <Inline nodes={node.content} ctx={ctx} base={base} /> : ' '}
     </Text>
   )
 }
 
 function List({ node, ctx, depth = 0 }: { node: DocList; ctx: Context; depth?: number }) {
   const start = node.type === 'orderedList' ? node.attrs?.start ?? 1 : 1
+  const size = ctx.layout.fontSize
   return (
-    <View style={{ marginBottom: depth ? 0 : 6, paddingLeft: depth ? 12 : 4 }}>
+    <View style={{ marginBottom: depth ? 0 : LIST.after, paddingLeft: depth ? LIST.nested : LIST.indent }}>
       {node.content.map((item, index) => (
-        <View key={index} style={{ flexDirection: 'row', marginBottom: 2 }} wrap={false}>
-          <Text style={{ ...BASE, width: 16 }}>{node.type === 'orderedList' ? `${start + index}.` : '•'}</Text>
+        <View key={index} style={{ flexDirection: 'row', marginBottom: LIST.itemGap }} wrap={false}>
+          <Text style={{ fontFamily: pdfFontFamily(ctx.layout.font), fontSize: size, lineHeight: ctx.layout.lineHeight, width: LIST.marker }}>
+            {node.type === 'orderedList' ? `${start + index}.` : '•'}
+          </Text>
           <View style={{ flex: 1 }}>
             {item.content.map((child, childIndex) =>
               child.type === 'paragraph' ? <Paragraph key={childIndex} node={child} ctx={ctx} compact /> : <List key={childIndex} node={child} ctx={ctx} depth={depth + 1} />
@@ -118,68 +184,75 @@ function List({ node, ctx, depth = 0 }: { node: DocList; ctx: Context; depth?: n
   )
 }
 
-function TextBlock({ node, ctx }: { node: DocTextBlock; ctx: Context }) {
-  if (node.type === 'paragraph') return <Paragraph node={node} ctx={ctx} />
+function TextBlock({ node, ctx, flush = false }: { node: DocTextBlock; ctx: Context; flush?: boolean }) {
+  if (node.type === 'paragraph') return <Paragraph node={node} ctx={ctx} flush={flush} />
   if (node.type === 'heading') {
+    const base: RunBase = { family: ctx.layout.font, fontSize: headingSize(ctx.layout, node.attrs.level), bold: true }
+    const style = formatStyle(node.attrs, ctx, { before: HEADING_SPACE.before[node.attrs.level], after: flush ? 0 : HEADING_SPACE.after })
     return (
-      <Text style={{ fontFamily: 'Helvetica-Bold', fontSize: HEADING_SIZES[node.attrs.level], marginTop: node.attrs.level === 1 ? 2 : 6, marginBottom: 5, textAlign: ALIGN[node.attrs.textAlign ?? 'left'] }} minPresenceAhead={30}>
-        {node.content?.length ? <Inline nodes={node.content} ctx={ctx} bold /> : ' '}
+      <Text style={{ fontFamily: pdfFontFamily(base.family), fontWeight: 'bold', fontSize: base.fontSize, ...style }} minPresenceAhead={30}>
+        {node.content?.length ? <Inline nodes={node.content} ctx={ctx} base={base} /> : ' '}
       </Text>
     )
   }
   return <List node={node} ctx={ctx} />
 }
 
-/** Column widths of a table: from the editor's column widths when given, else equal. */
-function columnWidths(table: DocTable) {
-  const first = table.content[0]
-  const widths: number[] = []
-  for (const cell of first.content) {
-    const span = cell.attrs?.colspan ?? 1
-    const given = cell.attrs?.colwidth ?? []
-    for (let i = 0; i < span; i++) widths.push(given[i] ?? 0)
-  }
-  const known = widths.filter((width) => width > 0)
-  const fallback = known.length ? known.reduce((sum, width) => sum + width, 0) / known.length : 1
-  return widths.map((width) => (width > 0 ? width : fallback))
-}
-
+/**
+ * A table. Each cell draws its own top and left border, so a merged cell has no line through it: it prints its
+ * content in its first row, and the rows below show the rest of it (no top border, same background).
+ */
 function Table({ node, ctx }: { node: DocTable; ctx: Context }) {
-  const widths = columnWidths(node)
+  const slots = tableSlots(node)
+  const widths = tableColumnWidths(node)
+  const borders = node.attrs?.borders !== 'none'
+  const border = { width: TABLE.border, color: TABLE.borderColor }
+  const size = cellFontSize(ctx.layout)
+  const lineHeight = cellLineHeight(ctx.layout)
   return (
-    <View style={{ borderWidth: 0.75, borderColor: LINE, marginBottom: 8 }}>
-      {node.content.map((row, rowIndex) => {
-        let column = 0
-        return (
-          <View key={rowIndex} style={{ flexDirection: 'row', ...(rowIndex ? { borderTopWidth: 0.75, borderColor: LINE } : {}) }} wrap={false}>
-            {row.content.map((cell, cellIndex) => {
-              const span = cell.attrs?.colspan ?? 1
-              const flex = widths.slice(column, column + span).reduce((sum, width) => sum + width, 0)
-              column += span
-              const header = cell.type === 'tableHeader'
-              return (
-                <View
-                  key={cellIndex}
-                  style={{ flex, padding: 4, minHeight: 18, ...(cellIndex < row.content.length - 1 ? { borderRightWidth: 0.75, borderColor: LINE } : {}), ...(header ? { backgroundColor: '#f3f4f6' } : {}) }}
-                >
-                  {cell.content.map((child, childIndex) =>
-                    child.type === 'paragraph' ? (
-                      <Text key={childIndex} style={{ fontSize: 9, lineHeight: 1.35, textAlign: ALIGN[child.attrs?.textAlign ?? 'left'] }}>
-                        {child.content?.length ? <Inline nodes={child.content} ctx={ctx} bold={header} /> : ' '}
-                      </Text>
-                    ) : (
-                      <List key={childIndex} node={child} ctx={ctx} depth={1} />
+    <View style={{ marginBottom: TABLE.after, ...(borders ? { borderWidth: border.width, borderColor: border.color } : {}) }}>
+      {slots.map((row, rowIndex) => (
+        <View key={rowIndex} style={{ flexDirection: 'row' }} wrap={false}>
+          {row.map((slot, slotIndex) => {
+            const header = slot.cell.type === 'tableHeader'
+            const background = slot.cell.attrs?.background ?? (header ? TABLE.headerBackground : undefined)
+            const flex = widths.slice(slot.col, slot.col + slot.colspan).reduce((sum, width) => sum + width, 0)
+            return (
+              <View
+                key={slotIndex}
+                style={{
+                  flex,
+                  padding: TABLE.padding,
+                  minHeight: TABLE.minHeight,
+                  ...(background ? { backgroundColor: background } : {}),
+                  ...(borders && slot.col > 0 ? { borderLeftWidth: border.width, borderLeftColor: border.color } : {}),
+                  ...(borders && rowIndex > 0 && slot.first ? { borderTopWidth: border.width, borderTopColor: border.color } : {}),
+                }}
+              >
+                {slot.first
+                  ? slot.cell.content.map((child, childIndex) =>
+                      child.type === 'paragraph' ? (
+                        <Text
+                          key={childIndex}
+                          style={{ fontFamily: pdfFontFamily(ctx.layout.font), fontSize: size, ...formatStyle(child.attrs, ctx, { before: 0, after: 0, lineHeight }) }}
+                        >
+                          {child.content?.length ? <Inline nodes={child.content} ctx={ctx} base={{ family: ctx.layout.font, fontSize: size, bold: header }} /> : ' '}
+                        </Text>
+                      ) : (
+                        <List key={childIndex} node={child} ctx={ctx} depth={1} />
+                      )
                     )
-                  )}
-                </View>
-              )
-            })}
-          </View>
-        )
-      })}
+                  : null}
+              </View>
+            )
+          })}
+        </View>
+      ))}
     </View>
   )
 }
+
+const IMAGE_ALIGN = { left: 'flex-start', right: 'flex-end' } as const
 
 function FlowBlock({ node, ctx }: { node: DocFlowBlock; ctx: Context }) {
   switch (node.type) {
@@ -194,7 +267,7 @@ function FlowBlock({ node, ctx }: { node: DocFlowBlock; ctx: Context }) {
       const data = ctx.images[node.attrs.src]
       if (!data) return null
       return (
-        <View style={{ marginBottom: 8, alignItems: 'center' }} wrap={false}>
+        <View style={{ marginBottom: BLOCK_AFTER, alignItems: node.attrs.align ? IMAGE_ALIGN[node.attrs.align] : 'center' }} wrap={false}>
           <Image src={data} style={{ width: `${node.attrs.width ?? 100}%`, objectFit: 'contain' }} />
         </View>
       )
@@ -202,7 +275,7 @@ function FlowBlock({ node, ctx }: { node: DocFlowBlock; ctx: Context }) {
     case 'longText': {
       const value = ctx.blank ? '' : typeof ctx.values[node.attrs.key] === 'string' ? (ctx.values[node.attrs.key] as string) : ''
       return (
-        <View style={{ marginBottom: 8 }} wrap={false}>
+        <View style={{ marginBottom: BLOCK_AFTER }} wrap={false}>
           <Text style={s.boxLabel}>{node.attrs.label}</Text>
           <Ruled value={value} lines={node.attrs.lines ?? 3} />
         </View>
@@ -210,9 +283,9 @@ function FlowBlock({ node, ctx }: { node: DocFlowBlock; ctx: Context }) {
     }
     case 'acknowledgement':
       return (
-        <View style={{ flexDirection: 'row', marginBottom: 8 }} wrap={false}>
+        <View style={{ flexDirection: 'row', marginBottom: BLOCK_AFTER }} wrap={false}>
           <CheckBox checked={!ctx.blank && ctx.values[node.attrs.key] === true} />
-          <Text style={{ ...BASE, flex: 1 }}>{node.attrs.statement}</Text>
+          <Text style={{ fontFamily: pdfFontFamily(ctx.layout.font), fontSize: ctx.layout.fontSize, lineHeight: ctx.layout.lineHeight, flex: 1 }}>{node.attrs.statement}</Text>
         </View>
       )
     case 'signatureBlock': {
@@ -245,7 +318,7 @@ function FlowBlock({ node, ctx }: { node: DocFlowBlock; ctx: Context }) {
       const count = Math.max(node.attrs.pdfRows, rows.length)
       const last = node.attrs.columns.length - 1
       return (
-        <View style={{ marginBottom: 8 }}>
+        <View style={{ marginBottom: BLOCK_AFTER }}>
           <Text style={s.boxLabel}>{node.attrs.label}</Text>
           <View style={[s.table, { marginTop: 3 }]}>
             <View style={{ flexDirection: 'row' }} wrap={false}>
@@ -272,14 +345,24 @@ function FlowBlock({ node, ctx }: { node: DocFlowBlock; ctx: Context }) {
     }
     case 'notice':
       return (
-        <View style={{ backgroundColor: '#f3f4f6', borderLeftWidth: 3, borderLeftColor: '#9ca3af', paddingVertical: 6, paddingHorizontal: 8, marginBottom: 8 }} wrap={false}>
+        <View
+          style={{
+            backgroundColor: NOTICE.background,
+            borderLeftWidth: NOTICE.border,
+            borderLeftColor: NOTICE.borderColor,
+            paddingVertical: NOTICE.paddingY,
+            paddingHorizontal: NOTICE.paddingX,
+            marginBottom: NOTICE.after,
+          }}
+          wrap={false}
+        >
           {node.content.map((child, index) => (
-            <TextBlock key={index} node={child} ctx={ctx} />
+            <TextBlock key={index} node={child} ctx={ctx} flush={index === node.content.length - 1} />
           ))}
         </View>
       )
     case 'horizontalRule':
-      return <View style={{ borderBottomWidth: 0.75, borderBottomColor: '#9ca3af', marginVertical: 6 }} />
+      return <View style={{ borderBottomWidth: 0.75, borderBottomColor: NOTICE.borderColor, marginVertical: 6 }} />
   }
 }
 
@@ -301,24 +384,133 @@ function Block({ node, ctx }: { node: DocBlock; ctx: Context }) {
   return <FlowBlock node={node} ctx={ctx} />
 }
 
-/** A document form on its page(s), with the letterhead, the title and the control number. */
+/** A small box, crossed when checked (free checkboxes and Yes / No). */
+function Box({ size, checked }: { size: number; checked: boolean }) {
+  const inner = Math.max(2, size - 2)
+  return (
+    <View style={{ width: size, height: size, borderWidth: 0.75, borderColor: LINE, alignItems: 'center', justifyContent: 'center' }}>
+      {checked ? (
+        <Svg width={inner} height={inner} viewBox={`0 0 ${inner} ${inner}`}>
+          <SvgLine x1={0.6} y1={0.6} x2={inner - 0.6} y2={inner - 0.6} strokeWidth={1.1} stroke={LINE} />
+          <SvgLine x1={inner - 0.6} y1={0.6} x2={0.6} y2={inner - 0.6} strokeWidth={1.1} stroke={LINE} />
+        </Svg>
+      ) : null}
+    </View>
+  )
+}
+
+/** A free-placed field: a box at its position in its block, the answer in it (or the empty line/box when blank). */
+function Floating({ item, ctx, offset }: { item: FloatingField; ctx: Context; offset: number }) {
+  const field = ctx.fields.get(item.attrs.key)
+  const raw = ctx.blank ? undefined : ctx.values[item.attrs.key]
+  const value = ctx.blank || !field ? '' : formatFormValue(field, raw)
+  const size = item.attrs.fontSize ?? ctx.layout.fontSize
+  const font = { fontFamily: pdfFontFamily(ctx.layout.font), fontSize: size }
+  const box = { position: 'absolute' as const, left: item.x, top: item.y + offset, width: item.w, height: item.h }
+  switch (item.kind) {
+    case 'checkbox':
+      return (
+        <View style={box}>
+          <Box size={Math.max(6, Math.min(item.w, item.h))} checked={raw === true} />
+        </View>
+      )
+    case 'yes_no': {
+      const boxSize = Math.max(6, Math.min(9, item.h - 4))
+      return (
+        <View style={{ ...box, flexDirection: 'row', alignItems: 'center' }}>
+          {(['yes', 'no'] as const).map((choice) => (
+            <View key={choice} style={{ flexDirection: 'row', alignItems: 'center', marginRight: 8 }}>
+              <Box size={boxSize} checked={raw === choice} />
+              <Text style={{ ...font, marginLeft: 3 }}>{choice === 'yes' ? 'Yes' : 'No'}</Text>
+            </View>
+          ))}
+        </View>
+      )
+    }
+    case 'signature':
+      return (
+        <View style={{ ...box, borderBottomWidth: 0.75, borderBottomColor: LINE, justifyContent: 'flex-end', alignItems: 'center' }}>
+          {typeof raw === 'string' && raw.startsWith('data:image/png;base64,') ? <Image src={raw} style={{ maxWidth: item.w, maxHeight: item.h - 2, objectFit: 'contain' }} /> : null}
+        </View>
+      )
+    case 'longText':
+      return (
+        <View style={{ ...box, borderWidth: 0.75, borderColor: LINE, padding: 3 }}>
+          <Text style={{ ...font, lineHeight: ctx.layout.lineHeight }}>{value}</Text>
+        </View>
+      )
+    default:
+      return (
+        <View style={{ ...box, borderBottomWidth: 0.75, borderBottomColor: LINE, justifyContent: 'flex-end', paddingHorizontal: 1 }}>
+          <Text style={{ ...font, lineHeight: 1.15 }}>{value}</Text>
+        </View>
+      )
+  }
+}
+
+/** Header or footer text, repeated on every page with the page numbers filled in. */
+function PageLine({ line, ctx, title, position }: { line: HeaderFooter; ctx: Context; title: string; position: { top?: number; bottom?: number } }) {
+  const { margins } = ctx.layout
+  return (
+    <View fixed style={{ position: 'absolute', left: margins.left, right: margins.right, flexDirection: 'row', ...position }}>
+      {(['left', 'center', 'right'] as const).map((side) => (
+        <Text
+          key={side}
+          style={{ flex: 1, textAlign: side, fontFamily: pdfFontFamily(ctx.layout.font), fontSize: HEADER_STYLE.fontSize, color: HEADER_STYLE.color }}
+          render={({ pageNumber, totalPages }) =>
+            line[side] ? fillHeaderText(line[side] as string, { page: pageNumber, pages: totalPages, form: title, controlNo: ctx.blank || !ctx.controlNo ? '' : ctx.controlNo }) : ''
+          }
+        />
+      ))}
+    </View>
+  )
+}
+
+/** A document form on its page(s), with the letterhead, the control number, the header and the footer. */
 export function DocumentForm({ schema, values, branding, logo, meta, blank = false, images = {} }: FormPdfProps) {
+  const document = schema.document
+  const layout = layoutOf(document)
   const ctx: Context = {
     values,
     blank,
     fields: new Map(schema.fields.map((field) => [field.key, field])),
     controlNo: meta.controlNo,
     images,
+    layout,
   }
+  const { margins } = layout
+  const content = document?.content ?? []
+  const floating = document ? floatingByAnchor(document) : new Map<string, FloatingField[]>()
+  const footer = hasHeaderText(layout.footer) ? layout.footer : null
   return (
-    <Page size={schema.page.size} orientation={schema.page.orientation} style={s.page}>
+    <Page
+      size={schema.page.size}
+      orientation={schema.page.orientation}
+      style={{ fontFamily: pdfFontFamily(layout.font), fontSize: 9, color: '#111827', paddingTop: margins.top, paddingRight: margins.right, paddingBottom: margins.bottom, paddingLeft: margins.left }}
+    >
+      {hasHeaderText(layout.header) && <PageLine line={layout.header} ctx={ctx} title={meta.title} position={{ top: headerTop(margins) }} />}
       <Letterhead branding={branding} logo={logo} />
       {/* The document carries its own title; only the control number is added, on the right */}
       {schema.serial ? <TitleRow title="" serialLabel={schema.serial.label} serial={blank ? null : meta.controlNo} /> : <View style={{ height: 8 }} />}
-      {(schema.document?.content ?? []).map((node, index) => (
-        <Block key={index} node={node} ctx={ctx} />
-      ))}
-      <Footer meta={meta} blank={blank} />
+      {content.map((node, index) => {
+        const id = (node.attrs as { id?: string } | undefined)?.id
+        const items = id ? floating.get(id) : undefined
+        if (!items?.length) return <Block key={index} node={node} ctx={ctx} />
+        // Free fields are placed from the block's top (the block's own top margin sits inside this frame)
+        const offset = blockMarginTop(node)
+        const last = index === content.length - 1
+        const bottom = Math.max(...items.map((item) => item.y + item.h + offset))
+        return (
+          <View key={index} style={{ position: 'relative', ...(last ? { minHeight: bottom } : {}) }} wrap={node.type === 'table' ? undefined : false}>
+            <Block node={node} ctx={ctx} />
+            {items.map((item) => (
+              <Floating key={item.attrs.key} item={item} ctx={ctx} offset={offset} />
+            ))}
+          </View>
+        )
+      })}
+      {footer && <PageLine line={footer} ctx={ctx} title={meta.title} position={{ bottom: footerBottom(margins) }} />}
+      <Footer meta={meta} blank={blank} style={{ left: margins.left, right: margins.right, ...(footer ? { bottom: 6 } : {}) }} />
     </Page>
   )
 }

@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import type { JSONContent } from '@tiptap/react'
-import { AlertTriangle, ArrowLeft, Check, CloudOff, Eye, FileText, Loader2, PencilLine, Rocket, Settings2, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Check, CloudOff, Eye, FileText, Loader2, PencilLine, Rocket, X } from 'lucide-react'
 import { useProgressRouter } from '@/components/progress/useProgressRouter'
 import DocumentForm from '@/components/forms/document/DocumentForm'
-import { PAPER_LABELS, PageLetterhead, paperSize, type DocumentLetterhead } from '@/components/forms/document/PaperPage'
+import { paperSize, type DocumentLetterhead } from '@/components/forms/document/PaperPage'
 import BusyButton from '@/components/ui/BusyButton'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
 import UploadProgress from '@/components/ui/UploadProgress'
@@ -49,7 +49,6 @@ const DocumentEditor = dynamic(() => import('@/components/forms/document/Documen
 const AUTOSAVE_MS = 1200
 const PRIMARY = 'inline-flex items-center gap-1.5 rounded-lg bg-green-700 px-3.5 py-2 text-sm font-medium text-white hover:bg-green-800'
 const SECONDARY = 'inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50'
-const INPUT = 'mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-green-500'
 
 /** What merge fields show in the preview. */
 const SAMPLE_CONTEXT: PrefillContext = {
@@ -83,7 +82,6 @@ export default function DocumentStudioClient({ slug, template, draft, document: 
   const [draftError, setDraftError] = useState(draft.error)
   const [versions, setVersions] = useState({ current: template.currentVersion, latest: template.latestVersion })
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
-  const [setupOpen, setSetupOpen] = useState(false)
   const [confirm, setConfirm] = useState<null | 'publish' | 'leave'>(null)
   const [publishing, setPublishing] = useState(false)
   const [upload, setUpload] = useState<number | null>(null)
@@ -311,39 +309,6 @@ export default function DocumentStudioClient({ slug, template, draft, document: 
 
         <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
           <SaveIndicator status={status} error={saveError} savedAt={savedAt} onRetry={() => void save()} />
-          <div className="relative">
-            <button type="button" className={cn(SECONDARY, 'px-2.5')} aria-expanded={setupOpen} aria-haspopup="dialog" onClick={() => setSetupOpen((open) => !open)} title="Page setup">
-              <Settings2 className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden lg:inline">Page</span>
-            </button>
-            {setupOpen && (
-              <>
-                <button type="button" className="fixed inset-0 z-30 cursor-default" aria-label="Close page setup" onClick={() => setSetupOpen(false)} />
-                <div className="absolute right-0 top-full z-40 mt-2 w-72 space-y-3 rounded-xl border border-gray-200 bg-white p-4 shadow-lg" role="dialog" aria-label="Page setup">
-                  <label className="block text-xs font-medium text-gray-600">
-                    Paper
-                    <select className={INPUT} value={page.size} onChange={(event) => changePage({ size: event.target.value as BuilderPage['size'] })}>
-                      {(Object.keys(PAPER_LABELS) as Array<BuilderPage['size']>).map((size) => (
-                        <option key={size} value={size}>{PAPER_LABELS[size]}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="block text-xs font-medium text-gray-600">
-                    Orientation
-                    <select className={INPUT} value={page.orientation} onChange={(event) => changePage({ orientation: event.target.value as BuilderPage['orientation'] })}>
-                      <option value="portrait">Portrait</option>
-                      <option value="landscape">Landscape</option>
-                    </select>
-                  </label>
-                  <label className="block text-xs font-medium text-gray-600">
-                    Control number at the top right
-                    <input className={INPUT} maxLength={20} placeholder="e.g. No. (empty: none)" value={page.serial} onChange={(event) => changePage({ serial: event.target.value })} />
-                  </label>
-                  <p className="text-xs text-gray-500">The letterhead comes from the property profile and the logo from Report Settings.</p>
-                </div>
-              </>
-            )}
-          </div>
           <button type="button" className={cn(SECONDARY, 'hidden px-2.5 sm:inline-flex')} onClick={() => void previewPdf()} title="Preview the PDF of the draft">
             <FileText className="h-4 w-4" aria-hidden="true" />
             <span className="hidden lg:inline">PDF</span>
@@ -381,7 +346,7 @@ export default function DocumentStudioClient({ slug, template, draft, document: 
       <div className="flex min-h-0 flex-1 flex-col">
         {/* Kept mounted in the preview, so undo history and the cursor survive */}
         <div className={cn('min-h-0 flex-1', view === 'edit' ? 'flex flex-col' : 'hidden')}>
-          <DocumentEditor value={doc} onChange={changeDoc} onUploadImage={uploadImage} page={page} letterhead={letterhead} disabled={publishing} />
+          <DocumentEditor value={doc} onChange={changeDoc} onUploadImage={uploadImage} page={page} onPageChange={changePage} letterhead={letterhead} formName={template.name} disabled={publishing} />
         </div>
 
         {view === 'preview' && (
@@ -423,25 +388,21 @@ export default function DocumentStudioClient({ slug, template, draft, document: 
                 Clear
               </button>
             </div>
-            <div className="flex justify-center px-4 py-8">
-              <div className="w-full rounded-sm bg-white shadow-md ring-1 ring-gray-200" style={{ maxWidth: paper.width, minHeight: Math.min(paper.height, 900) }}>
-                <PageLetterhead letterhead={letterhead} serial={page.serial} controlNo="0001" />
-                <div className="px-6 pb-16 pt-6 sm:px-14">
-                  {previewSchema && 'schema' in previewSchema ? (
-                    <DocumentForm
-                      schema={previewSchema.schema}
-                      values={previewData}
-                      errors={previewErrors}
-                      onChange={(key: string, value: FormValue) => setPreviewValues((current) => ({ ...current, [key]: value }))}
-                      editable={previewAs}
-                      idPrefix="preview"
-                      controlNo="0001"
-                    />
-                  ) : (
-                    <p className="text-sm text-red-600">{previewSchema && 'error' in previewSchema ? previewSchema.error : 'Nothing to preview yet.'}</p>
-                  )}
-                </div>
-              </div>
+            {/* The form as tenants and staff see it (the page view draws its own sheet; the PDF adds the letterhead) */}
+            <div className="mx-auto px-4 py-6" style={{ maxWidth: paper.width + 32 }}>
+              {previewSchema && 'schema' in previewSchema ? (
+                <DocumentForm
+                  schema={previewSchema.schema}
+                  values={previewData}
+                  errors={previewErrors}
+                  onChange={(key: string, value: FormValue) => setPreviewValues((current) => ({ ...current, [key]: value }))}
+                  editable={previewAs}
+                  idPrefix="preview"
+                  controlNo="0001"
+                />
+              ) : (
+                <p className="text-sm text-red-600">{previewSchema && 'error' in previewSchema ? previewSchema.error : 'Nothing to preview yet.'}</p>
+              )}
             </div>
             <p className="pb-8 text-center text-xs text-gray-400">Merge fields show sample values. Nothing you type here is saved.</p>
           </div>

@@ -1,22 +1,29 @@
 'use client'
 
-import { Extension, Node, mergeAttributes } from '@tiptap/react'
+import { useRef, useState } from 'react'
+import { Extension, Node, mergeAttributes, type Editor } from '@tiptap/react'
 import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from '@tiptap/react'
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state'
 import StarterKit from '@tiptap/starter-kit'
 import TextAlign from '@tiptap/extension-text-align'
+import { TextStyleKit } from '@tiptap/extension-text-style'
+import Highlight from '@tiptap/extension-highlight'
+import Subscript from '@tiptap/extension-subscript'
+import Superscript from '@tiptap/extension-superscript'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
 import Image from '@tiptap/extension-image'
 import { CalendarDays, CheckSquare, Clock, Hash, ListChecks, PenLine, Rows3, ScissorsLineDashed, TextCursorInput, ToggleLeft } from 'lucide-react'
 import { PREFILL_LABELS } from '@/lib/forms/builder'
-import { INLINE_FIELD_LABELS, SIGNATURE_KEY_MAX, nextDocumentKey, type InlineFieldKind } from '@/lib/forms/document'
+import { BLOCK_ID_PATTERN, INLINE_FIELD_LABELS, SIGNATURE_KEY_MAX, nextDocumentKey, type InlineFieldKind } from '@/lib/forms/document'
+import { BLOCK_AFTER, INDENT_MAX, INDENT_STEP, LINE_HEIGHT_LIMITS, SPACING_MAX, normalizeColor, pt } from '@/lib/forms/document-style'
 import { KEY_PATTERN, type PrefillBinding } from '@/lib/forms/schema'
 import { cn } from '@/lib/utils'
 
 /**
  * The Tiptap nodes of the document form editor (D38). Their JSON is what lib/forms/document.ts whitelists. Field
  * nodes keep all their attributes as JSON in the HTML too, so copy and paste inside the editor keeps them (keys are
- * renumbered when a copy would repeat one: UniqueFieldKeys).
+ * renumbered when a copy would repeat one: UniqueFieldKeys); top-level blocks carry an id (free fields are pinned to
+ * it: BlockIds). Block fields are drawn at the size they print (lib/forms/document-style.ts), so the page matches.
  */
 
 /** Attributes stored only in the JSON (and in one `data-*` attribute for the clipboard). */
@@ -32,6 +39,33 @@ function jsonParse(element: HTMLElement, attribute: string) {
     return false
   }
 }
+
+/** The editor's paper settings (the zoom), read by node views that resize things by dragging. */
+export const PaperStorage = Extension.create({
+  name: 'paper',
+  addStorage() {
+    return { scale: 1 }
+  },
+})
+
+export function paperScale(editor: Editor) {
+  const storage = (editor.storage as unknown as { paper?: { scale?: number } }).paper
+  return storage?.scale && storage.scale > 0 ? storage.scale : 1
+}
+
+// ── The document: page layout and free fields ──────────────────────────────
+
+/** The top node, carrying the page layout (`layout`) and the free fields (`floating`) as attributes. */
+export const FormDocumentNode = Node.create({
+  name: 'doc',
+  topNode: true,
+  content: 'block+',
+  addAttributes() {
+    return { layout: { default: null, rendered: false }, floating: { default: [], rendered: false } }
+  },
+})
+
+// ── Fields in the line ──────────────────────────────────────────────────────
 
 const FIELD_DEFAULTS = {
   key: '',
@@ -50,7 +84,7 @@ const FIELD_DEFAULTS = {
   requiredIf: null,
 }
 
-const KIND_ICONS: Record<InlineFieldKind, typeof TextCursorInput> = {
+export const KIND_ICONS: Record<InlineFieldKind, typeof TextCursorInput> = {
   text: TextCursorInput,
   number: Hash,
   date: CalendarDays,
@@ -60,7 +94,7 @@ const KIND_ICONS: Record<InlineFieldKind, typeof TextCursorInput> = {
   yes_no: ToggleLeft,
 }
 
-const CHIP = 'inline-flex max-w-[16rem] cursor-pointer items-center gap-1 rounded-md border px-1.5 py-0.5 align-baseline text-xs font-medium leading-5'
+const CHIP = 'inline-flex max-w-[16rem] cursor-pointer items-center gap-1 rounded-md border px-1.5 align-baseline text-[0.85em] font-medium leading-[1.4]'
 
 function FieldChip({ node, selected }: ReactNodeViewProps) {
   const kind = (node.attrs.kind as InlineFieldKind) in KIND_ICONS ? (node.attrs.kind as InlineFieldKind) : 'text'
@@ -70,6 +104,7 @@ function FieldChip({ node, selected }: ReactNodeViewProps) {
     <NodeViewWrapper
       as="span"
       className={cn(CHIP, staff ? 'border-sky-300 bg-sky-50 text-sky-800' : 'border-green-300 bg-green-50 text-green-800', selected && 'ring-2 ring-green-500')}
+      style={{ fontFamily: "'Arimo', Arial, sans-serif" }}
       title={`${INLINE_FIELD_LABELS[kind]}${node.attrs.required ? ', required' : ''}${staff ? ', filled by the property' : ''}`}
       data-drag-handle
     >
@@ -138,28 +173,58 @@ export const ControlNoNode = Node.create({
   addNodeView: () => ReactNodeViewRenderer(ControlNoChip),
 })
 
-// ── Block fields ────────────────────────────────────────────────────────────
+// ── Block fields (drawn at their printed size) ─────────────────────────────
 
-const BLOCK_CARD = 'my-2 cursor-pointer rounded-lg border bg-white px-3 py-2 text-sm'
+const LINE_COLOR = '#111827'
+const PRINT_FONT = "'Arimo', Arial, Helvetica, sans-serif"
 
-function BlockFrame({ selected, staff, children, icon: Icon, title }: { selected: boolean; staff?: boolean; children: React.ReactNode; icon: typeof PenLine; title: string }) {
+/**
+ * A block field as printed, with a tinted outline and a small badge; the outline and badge take no room, so the
+ * block is as tall as on paper.
+ */
+function BlockFrame({
+  selected,
+  staff,
+  children,
+  icon: Icon,
+  title,
+  style,
+}: {
+  selected: boolean
+  staff?: boolean
+  children: React.ReactNode
+  icon: typeof PenLine
+  title: string
+  style?: React.CSSProperties
+}) {
   return (
-    <NodeViewWrapper className={cn(BLOCK_CARD, staff ? 'border-sky-200' : 'border-green-200', selected && 'ring-2 ring-green-500')} data-drag-handle>
-      <p className={cn('mb-1 flex items-center gap-1.5 text-xs font-semibold', staff ? 'text-sky-800' : 'text-green-800')} contentEditable={false}>
-        <Icon className="h-3.5 w-3.5" aria-hidden="true" /> {title}
-        {staff && <span className="font-normal text-sky-600">· filled by the property</span>}
-      </p>
+    <NodeViewWrapper
+      className={cn('relative cursor-pointer rounded-sm outline outline-1 outline-offset-2', staff ? 'bg-sky-50/40 outline-sky-300' : 'bg-green-50/40 outline-green-300', selected && 'outline-2 outline-green-600')}
+      style={{ fontFamily: PRINT_FONT, ...style }}
+      data-drag-handle
+    >
+      <span
+        className={cn('pointer-events-none absolute -top-2.5 right-0 z-10 inline-flex select-none items-center gap-1 rounded px-1 text-[10px] font-semibold leading-4', staff ? 'bg-sky-100 text-sky-800' : 'bg-green-100 text-green-800')}
+        contentEditable={false}
+      >
+        <Icon className="h-3 w-3" aria-hidden="true" /> {title}
+        {staff && <span className="font-normal">· property</span>}
+      </span>
       <div contentEditable={false}>{children}</div>
     </NodeViewWrapper>
   )
 }
 
 function LongTextView({ node, selected }: ReactNodeViewProps) {
-  const lines = Number(node.attrs.lines) || 3
+  const lines = Math.min(12, Math.max(2, Number(node.attrs.lines) || 3))
   return (
-    <BlockFrame selected={selected} staff={node.attrs.filledBy === 'staff'} icon={TextCursorInput} title={`${String(node.attrs.label)}${node.attrs.required ? ' *' : ''}`}>
-      {Array.from({ length: Math.min(lines, 6) }, (_, index) => (
-        <div key={index} className="h-5 border-b border-dashed border-gray-300" />
+    <BlockFrame selected={selected} staff={node.attrs.filledBy === 'staff'} icon={TextCursorInput} title="Long text" style={{ marginBottom: pt(BLOCK_AFTER) }}>
+      <p style={{ fontSize: pt(8.5), fontWeight: 700, lineHeight: 1.2, margin: 0 }}>
+        {String(node.attrs.label)}
+        {node.attrs.required ? <span className="text-red-600"> *</span> : null}
+      </p>
+      {Array.from({ length: lines }, (_, index) => (
+        <div key={index} style={{ height: pt(15), borderBottom: `0.75pt solid ${LINE_COLOR}` }} />
       ))}
     </BlockFrame>
   )
@@ -167,21 +232,35 @@ function LongTextView({ node, selected }: ReactNodeViewProps) {
 
 function AcknowledgementView({ node, selected }: ReactNodeViewProps) {
   return (
-    <BlockFrame selected={selected} staff={node.attrs.filledBy === 'staff'} icon={CheckSquare} title={`Acknowledgement${node.attrs.required ? ' *' : ''}`}>
-      <p className="flex gap-2 text-gray-700">
-        <span className="mt-0.5 inline-block h-3.5 w-3.5 shrink-0 rounded border border-gray-400" aria-hidden="true" />
+    <BlockFrame selected={selected} staff={node.attrs.filledBy === 'staff'} icon={CheckSquare} title={`Acknowledgement${node.attrs.required ? ' *' : ''}`} style={{ marginBottom: pt(BLOCK_AFTER) }}>
+      <div className="flex" style={{ fontFamily: 'var(--doc-font)', fontSize: 'var(--doc-size)', lineHeight: 'var(--doc-line)' }}>
+        <span className="shrink-0" style={{ width: pt(9), height: pt(9), border: `0.75pt solid ${LINE_COLOR}`, marginRight: pt(5), marginTop: pt(1) }} aria-hidden="true" />
         <span className="whitespace-pre-line">{String(node.attrs.statement || node.attrs.label)}</span>
-      </p>
+      </div>
     </BlockFrame>
   )
 }
 
 function SignatureView({ node, selected }: ReactNodeViewProps) {
   return (
-    <BlockFrame selected={selected} staff={node.attrs.filledBy === 'staff'} icon={PenLine} title={`${String(node.attrs.label)}${node.attrs.required ? ' *' : ''}`}>
-      <div className="flex items-end gap-6 pt-4 text-xs text-gray-500">
-        <div className="w-64 border-b border-gray-400 pb-0.5 text-center">{node.attrs.withName ? 'Signature over printed name' : 'Signature'}</div>
-        {node.attrs.withDate ? <div className="w-28 border-b border-gray-400 pb-0.5 text-center">Date</div> : null}
+    <BlockFrame selected={selected} staff={node.attrs.filledBy === 'staff'} icon={PenLine} title={`Signature${node.attrs.required ? ' *' : ''}`} style={{ marginTop: pt(10), marginBottom: pt(10) }}>
+      <div className="flex items-end">
+        <div style={{ width: '50%' }}>
+          <p style={{ fontSize: pt(9), fontWeight: 700, margin: `0 0 ${pt(2)}` }}>{String(node.attrs.label)}</p>
+          <div style={{ height: pt(30) }} />
+          <div style={{ minHeight: pt(13), borderBottom: `0.75pt solid ${LINE_COLOR}` }} />
+          <p className="text-center" style={{ fontSize: pt(7.5), color: '#333333', margin: `${pt(1.5)} 0 0` }}>
+            {String(node.attrs.caption || (node.attrs.withName ? 'Signature over Printed Name' : 'Signature'))}
+          </p>
+        </div>
+        {node.attrs.withDate ? (
+          <div style={{ width: '25%', marginLeft: pt(24) }}>
+            <div style={{ minHeight: pt(13), borderBottom: `0.75pt solid ${LINE_COLOR}` }} />
+            <p className="text-center" style={{ fontSize: pt(7.5), color: '#333333', margin: `${pt(1.5)} 0 0` }}>
+              Date
+            </p>
+          </div>
+        ) : null}
       </div>
     </BlockFrame>
   )
@@ -189,25 +268,28 @@ function SignatureView({ node, selected }: ReactNodeViewProps) {
 
 function RepeatingTableView({ node, selected }: ReactNodeViewProps) {
   const columns = Array.isArray(node.attrs.columns) ? (node.attrs.columns as Array<{ label?: string }>) : []
+  const rows = Math.min(50, Math.max(1, Number(node.attrs.pdfRows) || 5))
+  const cell: React.CSSProperties = { border: `0.75pt solid ${LINE_COLOR}`, padding: `${pt(3)} ${pt(4)}`, fontSize: pt(9), height: pt(18) }
   return (
-    <BlockFrame selected={selected} staff={node.attrs.filledBy === 'staff'} icon={Rows3} title={`${String(node.attrs.label)} · up to ${String(node.attrs.maxRows)} rows${node.attrs.required ? ' *' : ''}`}>
-      <table className="w-full border-collapse text-xs">
+    <BlockFrame selected={selected} staff={node.attrs.filledBy === 'staff'} icon={Rows3} title={`Repeating table · up to ${String(node.attrs.maxRows)} rows${node.attrs.required ? ' *' : ''}`} style={{ marginBottom: pt(BLOCK_AFTER) }}>
+      <p style={{ fontSize: pt(8.5), fontWeight: 700, margin: 0 }}>{String(node.attrs.label)}</p>
+      <table className="w-full border-collapse" style={{ marginTop: pt(3), tableLayout: 'fixed' }}>
         <thead>
           <tr>
-            <th className="w-8 border border-gray-300 bg-gray-50 px-1 py-1">#</th>
+            <th style={{ ...cell, width: pt(24), fontWeight: 700 }}>#</th>
             {columns.map((column, index) => (
-              <th key={index} className="border border-gray-300 bg-gray-50 px-2 py-1 text-left">
+              <th key={index} style={{ ...cell, fontWeight: 700, textAlign: 'center' }}>
                 {column.label || `Column ${index + 1}`}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {[1, 2].map((row) => (
+          {Array.from({ length: rows }, (_, row) => (
             <tr key={row}>
-              <td className="border border-gray-300 px-1 py-2 text-center text-gray-400">{row}</td>
+              <td style={cell} />
               {columns.map((_, index) => (
-                <td key={index} className="border border-gray-300" />
+                <td key={index} style={cell} />
               ))}
             </tr>
           ))}
@@ -246,7 +328,7 @@ export const RepeatingTableNode = blockField(
 
 function PageBreakView({ selected }: ReactNodeViewProps) {
   return (
-    <NodeViewWrapper className={cn('my-4 flex cursor-pointer items-center gap-3 text-[11px] font-medium uppercase tracking-wide text-gray-400', selected && 'text-green-700')} data-drag-handle>
+    <NodeViewWrapper className={cn('my-2 flex cursor-pointer select-none items-center gap-3 text-[10px] font-medium uppercase tracking-wide text-gray-400', selected && 'text-green-700')} data-drag-handle>
       <span className="h-px flex-1 border-t border-dashed border-current" />
       <ScissorsLineDashed className="h-3.5 w-3.5" aria-hidden="true" /> Page break
       <span className="h-px flex-1 border-t border-dashed border-current" />
@@ -293,7 +375,77 @@ export const ColumnNode = Node.create({
   renderHTML: ({ HTMLAttributes }) => ['div', mergeAttributes(HTMLAttributes, { 'data-form-column': '', class: 'doc-column' }), 0],
 })
 
-/** Images with a width (percent of the line). */
+// ── Images: width by dragging a corner, alignment ───────────────────────────
+
+const CORNERS = [
+  { id: 'top-left', className: '-left-1.5 -top-1.5 cursor-nwse-resize', side: -1 },
+  { id: 'top-right', className: '-right-1.5 -top-1.5 cursor-nesw-resize', side: 1 },
+  { id: 'bottom-left', className: '-bottom-1.5 -left-1.5 cursor-nesw-resize', side: -1 },
+  { id: 'bottom-right', className: '-bottom-1.5 -right-1.5 cursor-nwse-resize', side: 1 },
+] as const
+
+/**
+ * An image as printed (width in percent of the line, aligned left, centre or right) with four corner handles when
+ * selected. Pointer movement is divided by the editor's zoom; a centred image grows on both sides, so its handle
+ * moves twice as far.
+ */
+function ImageView({ node, selected, updateAttributes, editor }: ReactNodeViewProps) {
+  const image = useRef<HTMLImageElement>(null)
+  const [dragging, setDragging] = useState<number | null>(null)
+  const width = dragging ?? (Number(node.attrs.width) || 100)
+  const align = node.attrs.align === 'left' || node.attrs.align === 'right' ? (node.attrs.align as 'left' | 'right') : 'center'
+
+  function startResize(event: React.PointerEvent, side: 1 | -1) {
+    event.preventDefault()
+    event.stopPropagation()
+    const element = image.current
+    if (!element) return
+    const scale = paperScale(editor)
+    const line = editor.view.dom.clientWidth || 1
+    const startWidth = element.offsetWidth
+    const startX = event.clientX
+    const factor = align === 'center' ? 2 : 1
+    let latest = width
+    const move = (moveEvent: PointerEvent) => {
+      const next = (startWidth + (side * factor * (moveEvent.clientX - startX)) / scale) / line
+      latest = Math.min(100, Math.max(10, Math.round(next * 100)))
+      setDragging(latest)
+    }
+    const stop = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', stop)
+      setDragging(null)
+      updateAttributes({ width: latest >= 100 ? null : latest })
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', stop)
+  }
+
+  return (
+    <NodeViewWrapper className="flex" style={{ justifyContent: align === 'left' ? 'flex-start' : align === 'right' ? 'flex-end' : 'center', marginBottom: pt(BLOCK_AFTER) }} data-drag-handle>
+      <span className="relative block" style={{ width: `${width}%` }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img ref={image} src={String(node.attrs.src)} alt={String(node.attrs.alt ?? '')} className={cn('block h-auto w-full', selected && 'outline outline-2 outline-offset-1 outline-green-600')} draggable={false} />
+        {selected &&
+          CORNERS.map((corner) => (
+            <span
+              key={corner.id}
+              role="presentation"
+              className={cn('absolute z-10 h-3 w-3 rounded-sm border-2 border-white bg-green-600 shadow', corner.className)}
+              onPointerDown={(event) => startResize(event, corner.side)}
+              onMouseDown={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+              }}
+            />
+          ))}
+        {dragging !== null && <span className="absolute left-1/2 top-1 -translate-x-1/2 rounded bg-gray-900/80 px-1.5 py-0.5 text-[10px] font-medium text-white">{dragging}%</span>}
+      </span>
+    </NodeViewWrapper>
+  )
+}
+
+/** Images with a width (percent of the line) and an alignment. */
 export const SizedImage = Image.extend({
   addAttributes() {
     return {
@@ -303,9 +455,142 @@ export const SizedImage = Image.extend({
         parseHTML: (element) => Number.parseInt((element as HTMLElement).style.width, 10) || null,
         renderHTML: (attributes) => (attributes.width ? { style: `width: ${attributes.width}%` } : {}),
       },
+      align: {
+        default: null,
+        parseHTML: (element) => {
+          const value = (element as HTMLElement).getAttribute('data-align')
+          return value === 'left' || value === 'right' ? value : null
+        },
+        renderHTML: (attributes) => (attributes.align ? { 'data-align': attributes.align } : {}),
+      },
     }
   },
+  addNodeView() {
+    return ReactNodeViewRenderer(ImageView)
+  },
 }).configure({ inline: false, allowBase64: false })
+
+// ── Tables: borders on/off, cell colour ─────────────────────────────────────
+
+export const FormTable = Table.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      borders: {
+        default: null,
+        parseHTML: (element) => ((element as HTMLElement).getAttribute('data-borders') === 'none' ? 'none' : null),
+        renderHTML: (attributes) => (attributes.borders === 'none' ? { 'data-borders': 'none' } : {}),
+      },
+    }
+  },
+}).configure({ resizable: true, lastColumnResizable: false })
+
+const cellBackground = {
+  background: {
+    default: null,
+    parseHTML: (element: HTMLElement) => normalizeColor(element.getAttribute('data-background')) ?? normalizeColor(element.style.backgroundColor),
+    renderHTML: (attributes: Record<string, unknown>) => (attributes.background ? { 'data-background': attributes.background, style: `background-color: ${String(attributes.background)}` } : {}),
+  },
+}
+
+export const FormTableCell = TableCell.extend({
+  addAttributes() {
+    return { ...this.parent?.(), ...cellBackground }
+  },
+})
+
+export const FormTableHeader = TableHeader.extend({
+  addAttributes() {
+    return { ...this.parent?.(), ...cellBackground }
+  },
+})
+
+// ── Paragraph formatting ────────────────────────────────────────────────────
+
+const FORMATTED = ['paragraph', 'heading']
+
+function ptFromCss(value: string) {
+  const match = /^\s*(-?\d+(?:\.\d+)?)\s*(pt|px)\s*$/i.exec(value)
+  if (!match) return null
+  const points = match[2].toLowerCase() === 'px' ? Number(match[1]) * 0.75 : Number(match[1])
+  return Number.isFinite(points) ? Math.min(SPACING_MAX, Math.max(0, Math.round(points * 2) / 2)) : null
+}
+
+/** Line spacing, space before/after (pt) and indent steps on paragraphs and headings. */
+export const ParagraphFormat = Extension.create({
+  name: 'paragraphFormat',
+  addGlobalAttributes() {
+    return [
+      {
+        types: FORMATTED,
+        attributes: {
+          lineHeight: {
+            default: null,
+            parseHTML: (element) => {
+              const value = Number.parseFloat(element.style.lineHeight)
+              return Number.isFinite(value) && value >= LINE_HEIGHT_LIMITS.min && value <= LINE_HEIGHT_LIMITS.max && !/px|pt|%/.test(element.style.lineHeight) ? value : null
+            },
+            renderHTML: (attributes) => (attributes.lineHeight ? { style: `line-height: ${attributes.lineHeight}` } : {}),
+          },
+          spaceBefore: {
+            default: null,
+            parseHTML: (element) => (element.style.marginTop ? ptFromCss(element.style.marginTop) : null),
+            renderHTML: (attributes) => (typeof attributes.spaceBefore === 'number' ? { style: `margin-top: ${attributes.spaceBefore}pt` } : {}),
+          },
+          spaceAfter: {
+            default: null,
+            parseHTML: (element) => (element.style.marginBottom ? ptFromCss(element.style.marginBottom) : null),
+            renderHTML: (attributes) => (typeof attributes.spaceAfter === 'number' ? { style: `margin-bottom: ${attributes.spaceAfter}pt` } : {}),
+          },
+          indent: {
+            default: null,
+            parseHTML: (element) => {
+              const value = Number.parseInt(element.getAttribute('data-indent') ?? '', 10)
+              return Number.isInteger(value) && value > 0 ? Math.min(INDENT_MAX, value) : null
+            },
+            renderHTML: (attributes) => (attributes.indent ? { 'data-indent': String(attributes.indent), style: `margin-left: ${Number(attributes.indent) * INDENT_STEP}pt` } : {}),
+          },
+        },
+      },
+    ]
+  },
+  addKeyboardShortcuts() {
+    const shift = (delta: number) => () => {
+      // Tab keeps its meaning in tables (next cell) and lists (nest the item)
+      if (this.editor.isActive('table') || this.editor.isActive('listItem')) return false
+      return shiftIndent(this.editor, delta)
+    }
+    return { Tab: shift(1), 'Shift-Tab': shift(-1) }
+  },
+})
+
+/** Sets formatting on the paragraphs and headings of the selection (null clears it). */
+export function setBlockFormat(editor: Editor, patch: Partial<Record<'lineHeight' | 'spaceBefore' | 'spaceAfter' | 'indent', number | null>>) {
+  const { state } = editor
+  const { from, to } = state.selection
+  const tr = state.tr
+  state.doc.nodesBetween(from, to, (node, pos) => {
+    if (FORMATTED.includes(node.type.name)) tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...patch })
+  })
+  if (!tr.docChanged) return false
+  editor.view.dispatch(tr)
+  return true
+}
+
+/** Indents (1) or outdents (−1) the paragraphs and headings of the selection. */
+export function shiftIndent(editor: Editor, delta: number) {
+  const { state } = editor
+  const { from, to } = state.selection
+  const tr = state.tr
+  state.doc.nodesBetween(from, to, (node, pos) => {
+    if (!FORMATTED.includes(node.type.name)) return
+    const next = Math.min(INDENT_MAX, Math.max(0, (Number(node.attrs.indent) || 0) + delta))
+    if (next !== (Number(node.attrs.indent) || 0)) tr.setNodeMarkup(pos, undefined, { ...node.attrs, indent: next || null })
+  })
+  if (!tr.docChanged) return false
+  editor.view.dispatch(tr)
+  return true
+}
 
 // ── Unique keys ─────────────────────────────────────────────────────────────
 
@@ -315,16 +600,23 @@ function partsOf(type: string, key: string) {
   return type === 'signatureBlock' ? [key, `${key}_name`, `${key}_date`] : [key]
 }
 
+/** Keys of the document's free fields (they keep theirs; a field in the text that repeats one is renumbered). */
+function floatingKeys(state: EditorState) {
+  const floating = state.doc.attrs.floating
+  return new Set<string>(Array.isArray(floating) ? floating.map((item: { attrs?: { key?: unknown } }) => item?.attrs?.key).filter((key): key is string => typeof key === 'string' && Boolean(key)) : [])
+}
+
 /**
  * A transaction giving every field a valid key no other field uses (a pasted or duplicated field gets the next free
- * key), or null when all keys are fine. Signature blocks reserve their _name and _date keys.
+ * key), or null when all keys are fine. Signature blocks reserve their _name and _date keys; free fields keep theirs.
  */
 export function fixFieldKeys(state: EditorState): Transaction | null {
-  const all = new Set<string>()
+  const reserved = floatingKeys(state)
+  const all = new Set<string>(reserved)
   state.doc.descendants((node) => {
     if (KEYED_NODES.has(node.type.name) && typeof node.attrs.key === 'string' && node.attrs.key) partsOf(node.type.name, node.attrs.key).forEach((part) => all.add(part))
   })
-  const taken = new Set<string>()
+  const taken = new Set<string>(reserved)
   const tr = state.tr
   let changed = false
   state.doc.descendants((node, pos) => {
@@ -357,15 +649,107 @@ export const UniqueFieldKeys = Extension.create({
   },
 })
 
+// ── Block ids ───────────────────────────────────────────────────────────────
+
+/** Block types that can sit at the top level of the document (and carry an id there). */
+export const TOP_LEVEL_TYPES = [
+  'paragraph',
+  'heading',
+  'bulletList',
+  'orderedList',
+  'table',
+  'image',
+  'longText',
+  'acknowledgement',
+  'signatureBlock',
+  'repeatingTable',
+  'notice',
+  'horizontalRule',
+  'pageBreak',
+  'columns',
+]
+
+/** A new block id no other block uses. */
+export function newBlockId(taken: Set<string>) {
+  let id = ''
+  while (!id || taken.has(id) || !BLOCK_ID_PATTERN.test(id)) id = `b${Math.random().toString(36).slice(2, 9)}`
+  return id
+}
+
+/**
+ * A transaction giving every top-level block a unique id (new, split, pasted or duplicated blocks get a fresh one)
+ * and clearing ids on nested blocks, or null when all ids are fine.
+ */
+export function fixBlockIds(state: EditorState): Transaction | null {
+  const taken = new Set<string>()
+  const tr = state.tr
+  let changed = false
+  state.doc.forEach((node, offset) => {
+    if (!('id' in node.attrs)) return
+    let id = node.attrs.id
+    if (typeof id !== 'string' || !BLOCK_ID_PATTERN.test(id) || taken.has(id)) {
+      id = newBlockId(taken)
+      tr.setNodeMarkup(offset, undefined, { ...node.attrs, id })
+      changed = true
+    }
+    taken.add(id)
+  })
+  state.doc.forEach((node, offset) => {
+    node.descendants((child, pos) => {
+      if (child.attrs.id) {
+        tr.setNodeMarkup(offset + 1 + pos, undefined, { ...child.attrs, id: null })
+        changed = true
+      }
+    })
+  })
+  return changed ? tr : null
+}
+
+/** Ids on top-level blocks (free fields are pinned to them), kept unique as the document changes. */
+export const BlockIds = Extension.create({
+  name: 'blockIds',
+  addGlobalAttributes() {
+    return [
+      {
+        types: TOP_LEVEL_TYPES,
+        attributes: {
+          id: {
+            default: null,
+            keepOnSplit: false,
+            parseHTML: (element) => element.getAttribute('data-block-id'),
+            renderHTML: (attributes) => (attributes.id ? { 'data-block-id': attributes.id } : {}),
+          },
+        },
+      },
+    ]
+  },
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('blockIds'),
+        appendTransaction(transactions, _oldState, state) {
+          return transactions.some((transaction) => transaction.docChanged) ? fixBlockIds(state) : null
+        },
+      }),
+    ]
+  },
+})
+
 /** Everything the document form editor understands (shared by the editor and the schema tests). */
 export function documentEditorExtensions() {
   return [
-    StarterKit.configure({ heading: { levels: [1, 2, 3] }, blockquote: false, code: false, codeBlock: false, strike: false, link: false }),
+    FormDocumentNode,
+    StarterKit.configure({ document: false, heading: { levels: [1, 2, 3] }, blockquote: false, code: false, codeBlock: false, link: false }),
     TextAlign.configure({ types: ['heading', 'paragraph'] }),
-    Table.configure({ resizable: true, lastColumnResizable: false }),
+    TextStyleKit.configure({ backgroundColor: false, lineHeight: false }),
+    Highlight.configure({ multicolor: true }),
+    Subscript,
+    Superscript,
+    ParagraphFormat,
+    FormTable,
     TableRow,
-    TableHeader,
-    TableCell,
+    FormTableHeader,
+    FormTableCell,
     SizedImage,
     FieldNode,
     TokenNode,
@@ -379,5 +763,7 @@ export function documentEditorExtensions() {
     ColumnsNode,
     ColumnNode,
     UniqueFieldKeys,
+    BlockIds,
+    PaperStorage,
   ]
 }

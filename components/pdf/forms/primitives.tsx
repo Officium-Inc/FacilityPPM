@@ -189,13 +189,14 @@ export function CheckBox({ checked }: { checked: boolean }) {
   )
 }
 
-export function Footer({ meta, blank }: { meta: FormPdfMeta; blank?: boolean }) {
+/** The submission line at the bottom of every page; `style` moves it (document forms place it by their margins). */
+export function Footer({ meta, blank, style }: { meta: FormPdfMeta; blank?: boolean; style?: { left?: number; right?: number; bottom?: number } }) {
   if (blank) return null
   const left = [meta.companyName, meta.submittedAt ? `Submitted ${meta.submittedAt}` : null, meta.revision > 1 ? `Revision ${meta.revision}` : null]
     .filter(Boolean)
     .join(' · ')
   return (
-    <View style={s.footer} fixed>
+    <View style={style ? [s.footer, style] : s.footer} fixed>
       <Text>{left || ' '}</Text>
       <Text style={meta.approved ? s.approvedStamp : {}}>
         {meta.approved && meta.decidedBy

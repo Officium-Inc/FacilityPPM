@@ -7,11 +7,14 @@ import {
   parseFormDocument,
   parseTemplateSchema,
   starterDocument,
+  tableColumnWidths,
+  tableSlots,
   tokenKey,
   type FormDocument,
 } from '@/lib/forms/document'
+import { DEFAULT_LAYOUT, LEGACY_LAYOUT, layoutOf, normalizeColor, normalizeFontFamily, parseFontSize } from '@/lib/forms/document-style'
 import { parseFormSchema, validateFormData } from '@/lib/forms/schema'
-import { IMAGE_OK, SAMPLE_DOCUMENT, SIGNATURE } from './fixtures'
+import { IMAGE_OK, RICH_DOCUMENT, SAMPLE_DOCUMENT, SIGNATURE } from './fixtures'
 
 const allowImages = { normalizeImage: (src: string) => (src === IMAGE_OK ? src : null) }
 
@@ -96,22 +99,36 @@ describe('parseFormDocument', () => {
     expect(parseFormDocument(huge)).toMatchObject({ ok: false })
   })
 
-  it('evens out table rows and drops row spans', () => {
+  it('keeps merged cells and evens out the rows around them', () => {
     const { document } = parse({
       type: 'doc',
       content: [
         {
           type: 'table',
+          attrs: { borders: 'none' },
           content: [
-            { type: 'tableRow', content: [{ type: 'tableCell', attrs: { colspan: 2, rowspan: 3 }, content: [{ type: 'paragraph', content: [{ type: 'field', attrs: { key: 'a', label: 'A' } }] }] }] },
-            { type: 'tableRow', content: [{ type: 'tableCell', content: [] }] },
+            {
+              type: 'tableRow',
+              content: [{ type: 'tableCell', attrs: { colspan: 2, rowspan: 3, background: 'rgb(254, 249, 195)' }, content: [{ type: 'paragraph', content: [{ type: 'field', attrs: { key: 'a', label: 'A' } }] }] }],
+            },
+            { type: 'tableRow', content: [{ type: 'tableCell', attrs: { background: 'url(evil)' }, content: [] }] },
           ],
         },
       ],
     })
     const table = document.content[0] as Extract<FormDocument['content'][number], { type: 'table' }>
-    expect(table.content[0].content[0].attrs).toEqual({ colspan: 2 })
-    expect(table.content[1].content).toHaveLength(2)
+    // The merged cell can't reach past the last row; its colour is kept as #rrggbb, a bad one is dropped
+    expect(table.attrs).toEqual({ borders: 'none' })
+    expect(table.content[0].content[0].attrs).toEqual({ colspan: 2, rowspan: 2, background: '#fef9c3' })
+    expect(table.content[1].content[0].attrs).toBeUndefined()
+    // Row 2's own cell sits beside the merged one: 3 columns, row 1 padded to cover them
+    expect(table.content[0].content).toHaveLength(2)
+    expect(table.content[1].content).toHaveLength(1)
+    const slots = tableSlots(table)
+    expect(slots.map((row) => row.map((slot) => `${slot.col}${slot.first ? '' : '+'}`))).toEqual([
+      ['0', '2'],
+      ['0+', '2'],
+    ])
   })
 
   it('never puts columns or page breaks inside columns', () => {
@@ -202,5 +219,157 @@ describe('document keys', () => {
 
   it('extracts nothing from a document without fields', () => {
     expect(extractDocumentFields({ type: 'doc', content: [] })).toEqual([])
+  })
+})
+
+describe('Word-like formatting (D38)', () => {
+  it('reads fonts, sizes and colours from CSS values, and only the catalog fonts', () => {
+    expect(normalizeFontFamily('"Calibri", sans-serif')).toBe('Carlito')
+    expect(normalizeFontFamily("'Times New Roman', serif")).toBe('Tinos')
+    expect(normalizeFontFamily('Tinos')).toBe('Tinos')
+    expect(normalizeFontFamily('Comic Sans MS')).toBeNull()
+    expect(parseFontSize('16px')).toBe(12)
+    expect(parseFontSize('14pt')).toBe(14)
+    expect(parseFontSize('200pt')).toBe(72)
+    expect(parseFontSize('1em')).toBeNull()
+    expect(normalizeColor('rgb(220, 38, 38)')).toBe('#dc2626')
+    expect(normalizeColor('#ABC')).toBe('#aabbcc')
+    expect(normalizeColor('red')).toBeNull()
+    expect(normalizeColor('url(javascript:x)')).toBeNull()
+  })
+
+  it('keeps text styles and paragraph formatting, cleaned', () => {
+    const { document } = parse({
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: { textAlign: 'left', lineHeight: 9, spaceBefore: -5, spaceAfter: 12, indent: 20 },
+          content: [
+            { type: 'text', text: 'A', marks: [{ type: 'textStyle', attrs: { fontFamily: 'Calibri', fontSize: '16px', color: 'rgb(220, 38, 38)' } }] },
+            { type: 'text', text: 'B', marks: [{ type: 'textStyle', attrs: { fontFamily: 'Comic Sans', fontSize: null, color: 'red' } }] },
+            { type: 'text', text: 'C', marks: [{ type: 'highlight', attrs: { color: 'url(x)' } }, { type: 'superscript' }, { type: 'subscript' }, { type: 'strike' }] },
+          ],
+        },
+        { type: 'paragraph', content: [{ type: 'field', attrs: { key: 'a', label: 'A' } }] },
+      ],
+    })
+    expect(document.content[0]).toEqual({
+      type: 'paragraph',
+      attrs: { lineHeight: 3, spaceBefore: 0, spaceAfter: 12, indent: 8 },
+      content: [
+        { type: 'text', text: 'A', marks: [{ type: 'textStyle', attrs: { fontFamily: 'Carlito', fontSize: '12pt', color: '#dc2626' } }] },
+        // Nothing usable left: the style is dropped
+        { type: 'text', text: 'B' },
+        // A text can't be raised and lowered at once; marks come in one order
+        { type: 'text', text: 'C', marks: [{ type: 'highlight' }, { type: 'strike' }, { type: 'superscript' }] },
+      ],
+    })
+  })
+
+  it('keeps a page layout in full, and leaves older documents on the legacy layout', () => {
+    const rich = parse(RICH_DOCUMENT).document
+    expect(rich.attrs?.layout).toEqual(RICH_DOCUMENT.attrs.layout)
+    expect(layoutOf(parse().document)).toBe(LEGACY_LAYOUT)
+    expect(parse().document.attrs).toBeUndefined()
+    const odd = parse({
+      type: 'doc',
+      attrs: { layout: { margins: { top: 1000, left: 'x' }, font: 'Wingdings', fontSize: 2, header: { left: '', right: '  ' }, footer: { center: 'Page {page}' } } },
+      content: [{ type: 'paragraph', content: [{ type: 'field', attrs: { key: 'a', label: 'A' } }] }],
+    }).document
+    expect(odd.attrs?.layout).toEqual({
+      margins: { top: 144, right: DEFAULT_LAYOUT.margins.right, bottom: DEFAULT_LAYOUT.margins.bottom, left: DEFAULT_LAYOUT.margins.left },
+      font: 'Arimo',
+      fontSize: 6,
+      lineHeight: DEFAULT_LAYOUT.lineHeight,
+      paragraphAfter: DEFAULT_LAYOUT.paragraphAfter,
+      footer: { center: 'Page {page}' },
+    })
+    // New documents start with the new layout
+    expect(parse(starterDocument('Test')).document.attrs?.layout).toEqual(DEFAULT_LAYOUT)
+  })
+
+  it('keeps images aligned and tables with their column proportions', () => {
+    const { document } = parse(RICH_DOCUMENT)
+    const image = document.content.find((block) => block.type === 'image')
+    expect(image).toEqual({ type: 'image', attrs: { id: 'bimage', src: IMAGE_OK, width: 40, align: 'right' } })
+    const table = document.content.find((block): block is Extract<FormDocument['content'][number], { type: 'table' }> => block.type === 'table')!
+    expect(tableColumnWidths(table)).toEqual([1, 1])
+  })
+
+  it('keeps top-level block ids that are valid and not taken', () => {
+    const { document } = parse({
+      type: 'doc',
+      content: [
+        { type: 'paragraph', attrs: { id: 'b1' }, content: [{ type: 'field', attrs: { key: 'a', label: 'A' } }] },
+        { type: 'paragraph', attrs: { id: 'b1' }, content: [{ type: 'text', text: 'copy' }] },
+        { type: 'paragraph', attrs: { id: 'bad id' }, content: [{ type: 'text', text: 'x' }] },
+        { type: 'notice', attrs: { id: 'b2' }, content: [{ type: 'paragraph', attrs: { id: 'b3' }, content: [{ type: 'text', text: 'nested' }] }] },
+      ],
+    })
+    expect(document.content.map((block) => (block.attrs as { id?: string } | undefined)?.id)).toEqual(['b1', undefined, undefined, 'b2'])
+    // Ids belong to top-level blocks only
+    expect((document.content[3] as Extract<FormDocument['content'][number], { type: 'notice' }>).content[0]).toEqual({ type: 'paragraph', content: [{ type: 'text', text: 'nested' }] })
+  })
+})
+
+describe('free (floating) fields (D38)', () => {
+  it('places free fields on their blocks and lists them after the block, top to bottom, left to right', () => {
+    const { document, fields } = parse(RICH_DOCUMENT)
+    expect(fields.map((field) => `${field.key}:${field.type}`)).toEqual(['full_name:text', 'agree:checkbox', 'work:text', 'free_sig:signature'])
+    const byKey = Object.fromEntries(fields.map((field) => [field.key, field]))
+    expect(byKey.agree).toMatchObject({ statement: 'I agree to the house rules.' })
+    expect(byKey.full_name).toMatchObject({ required: true, maxLength: 200 })
+    expect(byKey.full_name).not.toHaveProperty('fontSize')
+    expect(document.attrs?.floating?.find((item) => item.attrs.key === 'full_name')).toEqual({
+      anchor: 'bname',
+      x: 72,
+      y: 0,
+      w: 180,
+      h: 16,
+      kind: 'text',
+      attrs: { key: 'full_name', label: 'Full name', required: true, fontSize: 10 },
+    })
+    expect(documentKeys(RICH_DOCUMENT)).toEqual(new Set(['agree', 'full_name', 'free_sig', 'work']))
+  })
+
+  it('clamps boxes, pins fields of a missing block to the first block, and keeps a block a field is pinned to', () => {
+    const { document } = parse({
+      type: 'doc',
+      attrs: {
+        floating: [
+          { anchor: 'gone', x: -5, y: 9999, w: 2, h: 'x', kind: 'nonsense', attrs: { key: 'a', label: 'A' } },
+          { anchor: 'bend', x: 10, y: 4, w: 100, h: 18, kind: 'date', attrs: { key: 'b', label: 'B' } },
+        ],
+      },
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'Hello' }] },
+        { type: 'paragraph', attrs: { id: 'bend' } },
+      ],
+    })
+    // The empty last paragraph stays: a field is pinned to it
+    expect(document.content).toHaveLength(2)
+    const [first, second] = document.attrs?.floating ?? []
+    const firstId = (document.content[0].attrs as { id?: string }).id
+    expect(firstId).toMatch(/^b\w+$/)
+    expect(first).toMatchObject({ anchor: firstId, x: 0, y: 4000, w: 10, h: 18, kind: 'text' })
+    expect(second).toMatchObject({ anchor: 'bend', kind: 'date' })
+  })
+
+  it('refuses free fields with repeated or reserved keys and choices without options', () => {
+    const withFloating = (floating: unknown[], content: unknown[] = [{ type: 'paragraph', content: [{ type: 'field', attrs: { key: 'a', label: 'A' } }] }]) =>
+      parseFormDocument({ type: 'doc', attrs: { floating }, content })
+    expect(withFloating([{ anchor: 'x', x: 0, y: 0, w: 50, h: 18, kind: 'text', attrs: { key: 'a', label: 'Clash' } }])).toMatchObject({ ok: false })
+    expect(withFloating([{ anchor: 'x', x: 0, y: 0, w: 50, h: 18, kind: 'text', attrs: { key: 't_company_name', label: 'Reserved' } }])).toMatchObject({ ok: false })
+    expect(withFloating([{ anchor: 'x', x: 0, y: 0, w: 50, h: 18, kind: 'select', attrs: { key: 'b', label: 'Pick', options: [] } }])).toMatchObject({ ok: false })
+    expect(withFloating([{ anchor: 'x', x: 0, y: 0, w: 50, h: 18, kind: 'text', attrs: { key: 'b', label: 'Ok' } }])).toMatchObject({ ok: true })
+  })
+
+  it('validates a document with free fields like any other form', () => {
+    const { fields } = parse(RICH_DOCUMENT)
+    const schema = { schemaVersion: 1 as const, layout: 'document' as const, page: { size: 'A4' as const, orientation: 'portrait' as const }, fields }
+    expect(validateFormData(schema, {}, { mode: 'submit', actor: 'tenant' }).errors).toMatchObject({ full_name: expect.any(String), free_sig: expect.any(String) })
+    const { errors } = validateFormData(schema, { full_name: 'Ana Santos', agree: true, work: 'Painting', free_sig: SIGNATURE }, { mode: 'submit', actor: 'tenant' })
+    expect(errors).toEqual({})
   })
 })

@@ -1,14 +1,17 @@
 'use client'
 
-import { Plus, Trash2, X } from 'lucide-react'
+import { AlignCenter, AlignLeft, AlignRight, Move, Plus, Trash2, Type, X } from 'lucide-react'
 import { PREFILL_LABELS, prefillsFor } from '@/lib/forms/builder'
-import { INLINE_FIELD_KINDS, INLINE_FIELD_LABELS, type InlineFieldKind } from '@/lib/forms/document'
+import { FLOATING_KINDS, FLOATING_LABELS, INLINE_FIELD_KINDS, INLINE_FIELD_LABELS, type FloatingKind, type InlineFieldKind } from '@/lib/forms/document'
+import { FONT_SIZES } from '@/lib/forms/document-style'
 import { PREFILL_BINDINGS, SCHEMA_LIMITS, type Condition, type PrefillBinding } from '@/lib/forms/schema'
 import { cn } from '@/lib/utils'
 
 /**
  * Properties of the selected item of the document form editor (D38): a field's label, kind, requirement, who
- * fills it, prefill and choices; a merge field's source; an image's width. Changes apply at once.
+ * fills it, prefill and choices (in the text, or placed freely: then also its text size); a merge field's source;
+ * an image's width and alignment. Changes apply at once. `onConvert` moves a field between the text and free
+ * placement.
  */
 
 export interface SelectedNode {
@@ -30,6 +33,8 @@ interface Props {
   onChange: (patch: Record<string, unknown>) => void
   onDelete: () => void
   onClose: () => void
+  /** Moves a field between the text and free placement (shown for in-text fields and free fields). */
+  onConvert?: () => void
 }
 
 const INPUT = 'w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-green-500'
@@ -44,6 +49,7 @@ const TITLES: Record<string, string> = {
   token: 'Merge field',
   controlNo: 'Control number',
   image: 'Image',
+  floating: 'Free field',
 }
 
 function Check({ label, checked, onChange, hint }: { label: string; checked: boolean; onChange: (value: boolean) => void; hint?: string }) {
@@ -133,12 +139,22 @@ function ConditionEditor({ value, targets, onChange }: { value: unknown; targets
   )
 }
 
-export default function FieldProperties({ selected, targets, onChange, onDelete, onClose }: Props) {
+export default function FieldProperties({ selected, targets, onChange, onDelete, onClose, onConvert }: Props) {
   const { name, attrs } = selected
   const keyed = typeof attrs.key === 'string' && attrs.key
+  const isFloating = name === 'floating'
+  const floatingKind = (FLOATING_KINDS as readonly string[]).includes(String(attrs.kind)) ? (attrs.kind as FloatingKind) : 'text'
+  // Free fields of an in-text kind have the same settings as a field in the text
+  const isField = name === 'field' || (isFloating && (INLINE_FIELD_KINDS as readonly string[]).includes(floatingKind))
   const kind = (INLINE_FIELD_KINDS as readonly string[]).includes(String(attrs.kind)) ? (attrs.kind as InlineFieldKind) : 'text'
-  const isField = name === 'field'
-  const prefills = isField ? prefillsFor(kind === 'date' ? 'date' : kind === 'text' ? 'text' : 'number') : name === 'longText' ? prefillsFor('textarea') : []
+  const textLike = name === 'longText' || (isFloating && floatingKind === 'longText')
+  const prefills = isField
+    ? kind === 'select' || kind === 'yes_no' || kind === 'time' || kind === 'datetime'
+      ? []
+      : prefillsFor(kind === 'date' ? 'date' : kind === 'text' ? 'text' : 'number')
+    : textLike
+      ? prefillsFor('textarea')
+      : []
   const staff = attrs.filledBy === 'staff'
   const columns = Array.isArray(attrs.columns) ? (attrs.columns as Array<{ label: string; type: 'text' | 'number'; required?: boolean }>) : []
   const otherTargets = targets.filter((target) => target.key !== attrs.key)
@@ -171,6 +187,32 @@ export default function FieldProperties({ selected, targets, onChange, onDelete,
       {name === 'image' && (
         <>
           <div>
+            <label className={LABEL}>Position</label>
+            <div className="flex gap-1">
+              {(
+                [
+                  [null, 'Left', AlignLeft, 'left'],
+                  [null, 'Centre', AlignCenter, 'center'],
+                  [null, 'Right', AlignRight, 'right'],
+                ] as const
+              ).map(([, label, Icon, value]) => {
+                const current = (attrs.align === 'left' || attrs.align === 'right' ? attrs.align : 'center') === value
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    className={cn('flex flex-1 items-center justify-center gap-1 rounded-md border px-2 py-1.5 text-xs', current ? 'border-green-600 bg-green-50 text-green-800' : 'border-gray-200 text-gray-700 hover:bg-gray-50')}
+                    aria-pressed={current}
+                    onClick={() => onChange({ align: value === 'center' ? null : value })}
+                  >
+                    <Icon className="h-3.5 w-3.5" aria-hidden="true" /> {label}
+                  </button>
+                )
+              })}
+            </div>
+            <p className="mt-1 text-xs text-gray-400">Drag a corner of the image to resize it.</p>
+          </div>
+          <div>
             <label className={LABEL}>Width: {Number(attrs.width) || 100}% of the line</label>
             <input type="range" min={10} max={100} step={5} className="w-full accent-green-600" value={Number(attrs.width) || 100} onChange={(event) => onChange({ width: Number(event.target.value) === 100 ? null : Number(event.target.value) })} />
           </div>
@@ -188,7 +230,49 @@ export default function FieldProperties({ selected, targets, onChange, onDelete,
             <input className={INPUT} maxLength={SCHEMA_LIMITS.label} value={text(attrs.label)} onChange={(event) => onChange({ label: event.target.value })} />
           </div>
 
-          {isField && (
+          {isFloating && (
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className={LABEL}>Kind</label>
+                <select
+                  className={INPUT}
+                  value={floatingKind}
+                  onChange={(event) => {
+                    const next = event.target.value as FloatingKind
+                    onChange({ kind: next, prefill: null, format: null, ...(next === 'select' && !Array.isArray(attrs.options) ? { options: ['Option 1', 'Option 2'] } : {}) })
+                  }}
+                >
+                  {FLOATING_KINDS.map((option) => (
+                    <option key={option} value={option}>
+                      {FLOATING_LABELS[option]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {floatingKind !== 'checkbox' && floatingKind !== 'signature' && (
+                <div>
+                  <label className={LABEL}>Text size (pt)</label>
+                  <select className={INPUT} value={typeof attrs.fontSize === 'number' ? attrs.fontSize : ''} onChange={(event) => onChange({ fontSize: event.target.value === '' ? null : Number(event.target.value) })}>
+                    <option value="">Same as the text</option>
+                    {FONT_SIZES.filter((size) => size <= 24).map((size) => (
+                      <option key={size} value={size}>
+                        {size}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+          )}
+
+          {isFloating && floatingKind === 'checkbox' && (
+            <div>
+              <label className={LABEL}>Statement (shown on reviews and the phone view)</label>
+              <textarea className={cn(INPUT, 'resize-y')} rows={3} maxLength={SCHEMA_LIMITS.statement} value={text(attrs.statement)} placeholder={text(attrs.label)} onChange={(event) => onChange({ statement: event.target.value || null })} />
+            </div>
+          )}
+
+          {isField && !isFloating && (
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className={LABEL}>Kind</label>
@@ -359,6 +443,18 @@ export default function FieldProperties({ selected, targets, onChange, onDelete,
             Key <code className="rounded bg-gray-100 px-1">{String(attrs.key)}</code> — answers are stored under it.
           </p>
         </>
+      )}
+
+      {onConvert && (
+        <button
+          type="button"
+          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-700 hover:border-green-400 hover:bg-green-50 hover:text-green-800"
+          onClick={onConvert}
+          title={isFloating ? 'Put the field back into the text, at the end of its paragraph (a checkbox, signature or long text becomes a block)' : 'Lift the field off its line and place it freely where it is'}
+        >
+          {isFloating ? <Type className="h-4 w-4" aria-hidden="true" /> : <Move className="h-4 w-4" aria-hidden="true" />}
+          {isFloating ? 'Put in the text' : 'Place freely on the page'}
+        </button>
       )}
 
       <button type="button" className="inline-flex items-center gap-1.5 text-sm font-medium text-red-600 hover:text-red-700" onClick={onDelete}>

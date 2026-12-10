@@ -47,28 +47,68 @@ body {
   outline: 2px solid #16a34a;
 }
 
-/* Document form editor (D38): the form as a page */
+/*
+ * Document forms (D38). The fonts are the files the PDF embeds (lib/forms/pdf-fonts.ts); a browser downloads one only
+ * when text uses it. .doc-paper is the page as printed: the editor and the on-screen form share these rules, and the
+ * sizes come from CSS variables set by paperVars() (lib/forms/document-style.ts), the same numbers as the PDF, in pt.
+ */
+@font-face { font-family: 'Arimo'; src: url('/fonts/forms/Arimo-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Arimo'; src: url('/fonts/forms/Arimo-Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Arimo'; src: url('/fonts/forms/Arimo-Italic.ttf') format('truetype'); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Arimo'; src: url('/fonts/forms/Arimo-BoldItalic.ttf') format('truetype'); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Carlito'; src: url('/fonts/forms/Carlito-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Carlito'; src: url('/fonts/forms/Carlito-Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Carlito'; src: url('/fonts/forms/Carlito-Italic.ttf') format('truetype'); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Carlito'; src: url('/fonts/forms/Carlito-BoldItalic.ttf') format('truetype'); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Tinos'; src: url('/fonts/forms/Tinos-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Tinos'; src: url('/fonts/forms/Tinos-Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Tinos'; src: url('/fonts/forms/Tinos-Italic.ttf') format('truetype'); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Tinos'; src: url('/fonts/forms/Tinos-BoldItalic.ttf') format('truetype'); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Caladea'; src: url('/fonts/forms/Caladea-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Caladea'; src: url('/fonts/forms/Caladea-Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Caladea'; src: url('/fonts/forms/Caladea-Italic.ttf') format('truetype'); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Caladea'; src: url('/fonts/forms/Caladea-BoldItalic.ttf') format('truetype'); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Cousine'; src: url('/fonts/forms/Cousine-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Cousine'; src: url('/fonts/forms/Cousine-Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Cousine'; src: url('/fonts/forms/Cousine-Italic.ttf') format('truetype'); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Cousine'; src: url('/fonts/forms/Cousine-BoldItalic.ttf') format('truetype'); font-weight: 700; font-style: italic; font-display: swap; }
+
+.doc-paper { font-family: var(--doc-font, 'Arimo', Arial, sans-serif); font-size: var(--doc-size, 11pt); line-height: var(--doc-line, 1.15); color: #111827; overflow-wrap: break-word; }
+.doc-paper p { margin: 0 0 var(--doc-after, 6pt); min-height: calc(var(--doc-size, 11pt) * var(--doc-line, 1.15)); }
+.doc-paper h1, .doc-paper h2, .doc-paper h3, .doc-paper .doc-h1, .doc-paper .doc-h2, .doc-paper .doc-h3 { font-weight: 700; line-height: var(--doc-line, 1.15); margin: 6pt 0 5pt; }
+.doc-paper h1, .doc-paper .doc-h1 { font-size: var(--doc-h1); margin-top: 2pt; }
+.doc-paper h2:not(.doc-h1), .doc-paper .doc-h2 { font-size: var(--doc-h2); }
+.doc-paper h3:not(.doc-h2), .doc-paper .doc-h3 { font-size: var(--doc-h3); }
+.doc-paper ul, .doc-paper ol { margin: 0 0 6pt; padding-left: 20pt; }
+.doc-paper ul { list-style: disc; }
+.doc-paper ol { list-style: decimal; }
+.doc-paper li { margin-bottom: 2pt; }
+.doc-paper li > p { margin-bottom: 2pt; }
+.doc-paper li ul, .doc-paper li ol { margin-bottom: 0; padding-left: 28pt; }
+.doc-paper table { width: 100% !important; min-width: 0 !important; border-collapse: collapse; table-layout: fixed; margin: 0 0 8pt; font-size: var(--doc-cell-size, 10.5pt); line-height: var(--doc-cell-line, 1.15); }
+.doc-paper td, .doc-paper th { border: 0.75pt solid #111827; padding: 4pt; vertical-align: top; height: 18pt; text-align: left; position: relative; }
+.doc-paper th { background: #f3f4f6; font-weight: 700; }
+.doc-paper td p, .doc-paper th p { margin: 0; min-height: 0; }
+/* Field blocks in the editor are drawn at their printed size: their labels are not text paragraphs */
+.doc-paper [data-node-view-wrapper] p { min-height: 0; }
+.doc-paper table[data-borders='none'] td, .doc-paper table[data-borders='none'] th { border-color: transparent; }
+.doc-paper .doc-notice { background: #f3f4f6; border-left: 3pt solid #9ca3af; padding: 6pt 8pt; margin: 0 0 8pt; }
+.doc-paper .doc-notice > :last-child { margin-bottom: 0; }
+.doc-paper .doc-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 20pt; margin: 0 0 4pt; }
+.doc-paper .doc-column { min-width: 0; }
+.doc-paper img { display: block; height: auto; max-width: 100%; }
+.doc-paper hr { border: 0; border-top: 0.75pt solid #9ca3af; margin: 6pt 0; }
+.doc-paper sup, .doc-paper sub { font-size: 70%; line-height: 0; }
+.doc-paper mark { background: #fef08a; color: inherit; }
+.doc-paper s { text-decoration: line-through; }
+
+/* The editor's own marks on the page (selection, resize handles, column outlines); they never take up room */
 .doc-editor .ProseMirror { outline: none; }
-.doc-editor .ProseMirror > * + * { margin-top: 0.5rem; }
-.doc-editor .ProseMirror p { line-height: 1.9; }
-.doc-editor .ProseMirror h1 { font-size: 1.25rem; font-weight: 700; }
-.doc-editor .ProseMirror h2 { font-size: 1.1rem; font-weight: 600; }
-.doc-editor .ProseMirror h3 { font-size: 1rem; font-weight: 600; }
-.doc-editor .ProseMirror ul { list-style: disc; padding-left: 1.5rem; }
-.doc-editor .ProseMirror ol { list-style: decimal; padding-left: 1.5rem; }
-.doc-editor .ProseMirror table { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 0.5rem 0; overflow: hidden; }
-.doc-editor .ProseMirror td,
-.doc-editor .ProseMirror th { border: 1px solid #d1d5db; padding: 0.25rem 0.5rem; vertical-align: top; position: relative; }
-.doc-editor .ProseMirror th { background: #f9fafb; font-weight: 600; text-align: left; }
-.doc-editor .ProseMirror td p,
-.doc-editor .ProseMirror th p { line-height: 1.6; }
 .doc-editor .ProseMirror .selectedCell::after { content: ''; position: absolute; inset: 0; background: rgba(22, 163, 74, 0.12); pointer-events: none; }
 .doc-editor .ProseMirror .column-resize-handle { position: absolute; right: -2px; top: 0; bottom: 0; width: 4px; background: #16a34a; pointer-events: none; }
 .doc-editor .ProseMirror.resize-cursor { cursor: col-resize; }
-.doc-editor .ProseMirror .doc-notice { background: #f9fafb; border-left: 4px solid #9ca3af; border-radius: 0 0.5rem 0.5rem 0; padding: 0.5rem 1rem; }
-.doc-editor .ProseMirror .doc-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
-.doc-editor .ProseMirror .doc-column { border: 1px dashed #e5e7eb; border-radius: 0.5rem; padding: 0.25rem 0.5rem; min-width: 0; }
-.doc-editor .ProseMirror img { max-width: 100%; height: auto; margin: 0.5rem auto; border-radius: 0.25rem; }
-.doc-editor .ProseMirror img.ProseMirror-selectednode { outline: 2px solid #16a34a; }
-.doc-editor .ProseMirror hr { border-color: #d1d5db; margin: 1rem 0; }
-.doc-editor .ProseMirror hr.ProseMirror-selectednode { border-color: #16a34a; }
+.doc-editor .ProseMirror table[data-borders='none'] td, .doc-editor .ProseMirror table[data-borders='none'] th { outline: 1px dashed #d1d5db; outline-offset: -1px; }
+.doc-editor .ProseMirror .doc-column { outline: 1px dashed #e5e7eb; outline-offset: 2px; }
+.doc-editor .ProseMirror hr.ProseMirror-selectednode { border-top-color: #16a34a; }
+/* A whole paragraph, list or table selected (e.g. by the block handle); node views draw their own selection */
+.doc-editor .ProseMirror > .ProseMirror-selectednode:not(.react-renderer):not(hr) { outline: 2px solid #16a34a; outline-offset: 2px; }

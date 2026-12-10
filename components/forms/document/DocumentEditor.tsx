@@ -4,9 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EditorContent, useEditor, useEditorState, type Editor, type JSONContent } from '@tiptap/react'
 import { NodeSelection, Selection } from '@tiptap/pm/state'
 import {
-  AlignCenter,
-  AlignLeft,
-  AlignRight,
   Bold,
   Braces,
   CalendarDays,
@@ -20,38 +17,41 @@ import {
   Heading3,
   ImagePlus,
   Info,
-  Italic,
   List,
   ListChecks,
   ListOrdered,
   Minus,
+  Move,
   PenLine,
-  Redo2,
   Rows3,
   ScissorsLineDashed,
   SlidersHorizontal,
+  Square,
   Table2,
   TextCursorInput,
   Ticket,
   ToggleLeft,
-  Underline,
-  Undo2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
 import { PREFILL_LABELS, type BuilderPage } from '@/lib/forms/builder'
-import { INLINE_FIELD_LABELS, documentKeys, nextDocumentKey, type InlineFieldKind } from '@/lib/forms/document'
+import { FLOATING_LABELS, INLINE_FIELD_KINDS, INLINE_FIELD_LABELS, documentKeys, nextDocumentKey, type FloatingKind, type InlineFieldKind } from '@/lib/forms/document'
+import { FLOATING_SIZES, LEGACY_LAYOUT, PX_PER_PT, footerBottom, hasHeaderText, headerTop, paperPt, paperVars, pt, type DocumentLayout } from '@/lib/forms/document-style'
 import { PREFILL_BINDINGS, type PrefillBinding } from '@/lib/forms/schema'
 import { cn } from '@/lib/utils'
 import FieldProperties, { type ConditionTarget, type SelectedNode } from './FieldProperties'
-import { KEYED_NODES, documentEditorExtensions } from './nodes'
-import { PageLetterhead, paperSize, type DocumentLetterhead } from './PaperPage'
+import FloatingLayer, { type FloatingApi, type FloatingItem } from './FloatingLayer'
+import { DocumentToolbar, TableToolbar, toolbarState } from './DocumentToolbar'
+import { PageSetupMenu } from './PageSetupMenu'
+import { KEYED_NODES, documentEditorExtensions, fixBlockIds } from './nodes'
+import { HeaderFooterLine, PageLetterhead, type DocumentLetterhead } from './PaperPage'
 
 /**
- * The document form editor (D38), a full-screen workspace like PandaDoc's: an outline of the form's fields on the
- * left, the page itself in the middle (real paper size, under the property letterhead), and on the right the
- * fields and blocks to click or drag onto the page, and the properties of what is selected. Loaded only on the
- * template's editor page, through next/dynamic. It produces Tiptap JSON; the server keeps only what
+ * The document form editor (D38), a full-screen workspace like Word or PandaDoc: an outline of the form's fields on
+ * the left; in the middle the page at its printed size (margins, fonts, letterhead, header/footer, lines where pages
+ * end), with fields in the text or placed freely anywhere on it; on the right the fields and blocks to click or drag,
+ * and the properties of what is selected. Loaded only on the template's editor page, through next/dynamic. It
+ * produces Tiptap JSON (page layout and free fields are attributes of the document); the server keeps only what
  * lib/forms/document.ts allows.
  */
 
@@ -63,7 +63,10 @@ interface Props {
   disabled?: boolean
   /** Paper, orientation and the control number label printed top right ('' = none). */
   page: BuilderPage
+  onPageChange?: (patch: Partial<BuilderPage>) => void
   letterhead: DocumentLetterhead
+  /** The form's name, for {form} in the header and footer preview. */
+  formName?: string
 }
 
 const DROP_TYPE = 'application/x-tenant360-form-insert'
@@ -76,6 +79,8 @@ interface InsertItem {
   group: 'Fields' | 'Blocks' | 'Text'
   icon: typeof Bold
   keywords: string
+  /** Dragged onto the page, the field is placed freely as this kind. */
+  float?: FloatingKind
   hint?: string
   run: (editor: Editor) => void
 }
@@ -109,31 +114,32 @@ function insertToken(editor: Editor, binding: PrefillBinding) {
   insertAndSelect(editor, { type: 'token', attrs: { binding } })
 }
 
+const inlineItem = (kind: InlineFieldKind, icon: typeof Bold, keywords: string): InsertItem => ({
+  id: kind,
+  label: INLINE_FIELD_LABELS[kind],
+  group: 'Fields',
+  icon,
+  keywords,
+  float: kind,
+  run: (editor) => inlineField(kind, editor),
+})
+
 const INSERT_ITEMS: InsertItem[] = [
-  { id: 'text', label: 'Short text', group: 'Fields', icon: TextCursorInput, keywords: 'text input name', hint: 'In line', run: (editor) => inlineField('text', editor) },
-  { id: 'number', label: 'Number', group: 'Fields', icon: Hash, keywords: 'number quantity amount', hint: 'In line', run: (editor) => inlineField('number', editor) },
-  { id: 'date', label: 'Date', group: 'Fields', icon: CalendarDays, keywords: 'date day', hint: 'In line', run: (editor) => inlineField('date', editor) },
-  { id: 'time', label: 'Time', group: 'Fields', icon: Clock, keywords: 'time hour', hint: 'In line', run: (editor) => inlineField('time', editor) },
-  { id: 'datetime', label: 'Date and time', group: 'Fields', icon: CalendarDays, keywords: 'datetime when', hint: 'In line', run: (editor) => inlineField('datetime', editor) },
-  { id: 'select', label: 'Choice', group: 'Fields', icon: ListChecks, keywords: 'choice select dropdown option', hint: 'In line', run: (editor) => inlineField('select', editor) },
-  { id: 'yes_no', label: 'Yes / No', group: 'Fields', icon: ToggleLeft, keywords: 'yes no boolean', hint: 'In line', run: (editor) => inlineField('yes_no', editor) },
+  inlineItem('text', TextCursorInput, 'text input name'),
+  inlineItem('number', Hash, 'number quantity amount'),
+  inlineItem('date', CalendarDays, 'date day'),
+  inlineItem('time', Clock, 'time hour'),
+  inlineItem('datetime', CalendarDays, 'datetime when'),
+  inlineItem('select', ListChecks, 'choice select dropdown option'),
+  inlineItem('yes_no', ToggleLeft, 'yes no boolean'),
   {
-    id: 'longText',
-    label: 'Long text',
+    id: 'checkbox',
+    label: 'Checkbox',
     group: 'Fields',
-    icon: TextCursorInput,
-    keywords: 'long text paragraph details description notes',
-    hint: 'Block',
-    run: (editor) => insertAndSelect(editor, { type: 'longText', attrs: { key: newKey(editor), label: 'Details', lines: 3 } }),
-  },
-  {
-    id: 'acknowledgement',
-    label: 'Acknowledgement',
-    group: 'Fields',
-    icon: CheckSquare,
-    keywords: 'checkbox agree acknowledge undertaking',
-    hint: 'Block',
-    run: (editor) => insertAndSelect(editor, { type: 'acknowledgement', attrs: { key: newKey(editor), label: 'Acknowledgement', statement: 'I have read and agree to the rules.', required: true } }),
+    icon: Square,
+    keywords: 'checkbox tick box agree',
+    float: 'checkbox',
+    run: (editor) => insertAndSelect(editor, { type: 'acknowledgement', attrs: { key: newKey(editor), label: 'Checkbox', statement: 'I agree.', required: false } }),
   },
   {
     id: 'signature',
@@ -141,8 +147,26 @@ const INSERT_ITEMS: InsertItem[] = [
     group: 'Fields',
     icon: PenLine,
     keywords: 'signature sign',
-    hint: 'Block',
+    float: 'signature',
     run: (editor) => insertAndSelect(editor, { type: 'signatureBlock', attrs: { key: newKey(editor), label: 'Signature', required: true, withName: true, withDate: true } }),
+  },
+  {
+    id: 'longText',
+    label: 'Long text',
+    group: 'Fields',
+    icon: TextCursorInput,
+    keywords: 'long text paragraph details description notes',
+    float: 'longText',
+    run: (editor) => insertAndSelect(editor, { type: 'longText', attrs: { key: newKey(editor), label: 'Details', lines: 3 } }),
+  },
+  {
+    id: 'acknowledgement',
+    label: 'Acknowledgement',
+    group: 'Fields',
+    icon: CheckSquare,
+    keywords: 'checkbox agree acknowledge undertaking statement',
+    hint: 'Block',
+    run: (editor) => insertAndSelect(editor, { type: 'acknowledgement', attrs: { key: newKey(editor), label: 'Acknowledgement', statement: 'I have read and agree to the rules.', required: true } }),
   },
   {
     id: 'repeatingTable',
@@ -153,8 +177,8 @@ const INSERT_ITEMS: InsertItem[] = [
     hint: 'Block',
     run: (editor) => insertAndSelect(editor, { type: 'repeatingTable', attrs: { key: newKey(editor), label: 'Items', columns: [{ label: 'Description', type: 'text', required: true }, { label: 'Quantity', type: 'number' }], maxRows: 10, pdfRows: 5 } }),
   },
-  { id: 'token', label: 'Merge field', group: 'Fields', icon: Braces, keywords: 'merge company name auto prefill', run: (editor) => insertToken(editor, 'company.name') },
-  { id: 'controlNo', label: 'Control number', group: 'Fields', icon: Ticket, keywords: 'control number serial', hint: 'In line', run: (editor) => insertAndSelect(editor, { type: 'controlNo' }) },
+  { id: 'token', label: 'Merge field', group: 'Fields', icon: Braces, keywords: 'merge company name auto prefill', hint: 'In text', run: (editor) => insertToken(editor, 'company.name') },
+  { id: 'controlNo', label: 'Control number', group: 'Fields', icon: Ticket, keywords: 'control number serial', hint: 'In text', run: (editor) => insertAndSelect(editor, { type: 'controlNo' }) },
   { id: 'h1', label: 'Title', group: 'Text', icon: Heading1, keywords: 'title heading h1', run: (editor) => editor.chain().focus().toggleHeading({ level: 1 }).run() },
   { id: 'h2', label: 'Heading', group: 'Text', icon: Heading2, keywords: 'heading section h2', run: (editor) => editor.chain().focus().toggleHeading({ level: 2 }).run() },
   { id: 'h3', label: 'Subheading', group: 'Text', icon: Heading3, keywords: 'subheading h3', run: (editor) => editor.chain().focus().toggleHeading({ level: 3 }).run() },
@@ -183,27 +207,8 @@ const INSERT_ITEMS: InsertItem[] = [
 
 const ITEM_BY_ID = new Map(INSERT_ITEMS.map((item) => [item.id, item]))
 
-function ToolbarButton({ label, active, disabled, onClick, children }: { label: string; active?: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      aria-pressed={active}
-      disabled={disabled}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={onClick}
-      className={cn('rounded-md p-1.5 text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 disabled:opacity-40', active && 'bg-green-50 text-green-700')}
-    >
-      {children}
-    </button>
-  )
-}
-
-const Divider = () => <span className="mx-1 h-5 w-px bg-gray-200" aria-hidden="true" />
-
 /** A palette entry: click to insert at the cursor, or drag onto the page. */
-function PaletteButton({ id, label, icon: Icon, hint, disabled, onInsert }: { id: string; label: string; icon: typeof Bold; hint?: string; disabled?: boolean; onInsert: () => void }) {
+function PaletteButton({ id, label, icon: Icon, hint, free, disabled, onInsert }: { id: string; label: string; icon: typeof Bold; hint?: string; free?: boolean; disabled?: boolean; onInsert: () => void }) {
   return (
     <button
       type="button"
@@ -216,11 +221,11 @@ function PaletteButton({ id, label, icon: Icon, hint, disabled, onInsert }: { id
       onMouseDown={(event) => event.preventDefault()}
       onClick={onInsert}
       className="group flex w-full cursor-grab items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 py-2 text-left text-sm text-gray-800 transition-colors hover:border-green-400 hover:bg-green-50 active:cursor-grabbing disabled:opacity-40"
-      title={`${label}: click to insert at the cursor, or drag onto the page`}
+      title={free ? `${label}: drag onto the page to place it anywhere, or click to put it in the text at the cursor` : `${label}: click to insert at the cursor, or drag onto the page`}
     >
       <Icon className="h-4 w-4 shrink-0 text-gray-500 group-hover:text-green-700" aria-hidden="true" />
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      {hint && <span className="text-[10px] uppercase tracking-wide text-gray-300">{hint}</span>}
+      {free ? <Move className="h-3.5 w-3.5 shrink-0 text-gray-300 group-hover:text-green-600" aria-label="Can be placed anywhere" /> : hint ? <span className="text-[10px] uppercase tracking-wide text-gray-300">{hint}</span> : null}
       <GripVertical className="h-3.5 w-3.5 shrink-0 text-gray-300" aria-hidden="true" />
     </button>
   )
@@ -236,7 +241,9 @@ interface SlashState {
 }
 
 interface OutlineItem {
-  pos: number
+  id: string
+  pos: number | null
+  floating: string | null
   name: string
   label: string
   detail: string
@@ -255,10 +262,27 @@ const OUTLINE_DETAIL: Record<string, string> = {
 
 type Tab = 'fields' | 'blocks' | 'properties'
 
-export default function DocumentEditor({ value, onChange, onUploadImage, disabled, page, letterhead }: Props) {
+/** Is this position inside a table cell (a dropped field goes in the cell's text instead of floating)? */
+function inTableCell(editor: Editor, pos: number) {
+  const $pos = editor.state.doc.resolve(Math.min(pos, editor.state.doc.content.size))
+  for (let depth = $pos.depth; depth > 0; depth--) {
+    const name = $pos.node(depth).type.name
+    if (name === 'tableCell' || name === 'tableHeader') return true
+  }
+  return false
+}
+
+/** The default box of a kind (a checkbox is square). */
+function sizeOf(kind: FloatingKind) {
+  return FLOATING_SIZES[kind]
+}
+
+export default function DocumentEditor({ value, onChange, onUploadImage, disabled, page, onPageChange, letterhead, formName = 'Form' }: Props) {
   const fileInput = useRef<HTMLInputElement>(null)
   const canvas = useRef<HTMLDivElement>(null)
   const pageBox = useRef<HTMLDivElement>(null)
+  const layerRef = useRef<FloatingApi>(null)
+  const [box, setBox] = useState<HTMLDivElement | null>(null)
   const [pageBoxHeight, setPageBoxHeight] = useState(0)
   const [uploading, setUploading] = useState(false)
   const [slash, setSlash] = useState<SlashState | null>(null)
@@ -266,14 +290,16 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
   const lastPaletteTab = useRef<Tab>('fields')
   const [zoom, setZoom] = useState<'fit' | (typeof ZOOMS)[number]>('fit')
   const [canvasWidth, setCanvasWidth] = useState(0)
+  const [selectedFloating, setSelectedFloating] = useState<string | null>(null)
   const slashRef = useRef<SlashState | null>(null)
   slashRef.current = slash
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
-  const dropRef = useRef<(id: string, pos: number) => void>(() => {})
 
-  const { width: pageWidth, height: pageHeight } = paperSize(page)
-  const fit = canvasWidth > 0 ? Math.min(1.25, Math.max(0.4, (canvasWidth - 64) / pageWidth)) : 1
+  const paper = paperPt(page)
+  const pageWidth = paper.width * PX_PER_PT
+  const pageHeight = paper.height * PX_PER_PT
+  const fit = canvasWidth > 0 ? Math.min(1.25, Math.max(0.4, (canvasWidth - 80) / pageWidth)) : 1
   const scale = zoom === 'fit' ? fit : zoom
 
   const slashItems = useMemo(() => {
@@ -289,7 +315,7 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
     extensions: documentEditorExtensions(),
     content: value,
     editorProps: {
-      attributes: { class: 'min-h-[24rem] text-[15px] text-gray-800', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Form document' },
+      attributes: { class: 'min-h-[12rem]', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Form document' },
       handleKeyDown: (_view, event) => {
         const state = slashRef.current
         if (!state) return false
@@ -309,33 +335,29 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
         }
         return false
       },
-      // Fields and blocks dragged from the panel land where they are dropped
-      handleDrop: (view, event) => {
-        const id = event.dataTransfer?.getData(DROP_TYPE)
-        if (!id) return false
-        event.preventDefault()
-        const target = view.posAtCoords({ left: event.clientX, top: event.clientY })
-        if (target) dropRef.current(id, target.pos)
-        return true
-      },
+      // Palette drops are handled by the page (they may land outside the text); keep ProseMirror out of them
+      handleDrop: (_view, event) => Boolean(event.dataTransfer?.types.includes(DROP_TYPE)),
+    },
+    // Older documents get their block ids when they open (not an undo step)
+    onCreate: ({ editor: created }) => {
+      const tr = fixBlockIds(created.state)
+      if (tr) created.view.dispatch(tr.setMeta('addToHistory', false))
     },
     onUpdate: ({ editor: current }) => onChangeRef.current(current.getJSON()),
   })
 
-  dropRef.current = (id, pos) => {
+  // The zoom, for node views that resize by dragging (images)
+  useEffect(() => {
     if (!editor) return
-    const { state } = editor
-    editor.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(Math.min(pos, state.doc.content.size)))))
-    editor.commands.focus()
-    if (id.startsWith('token:')) insertToken(editor, id.slice(6) as PrefillBinding)
-    else ITEM_BY_ID.get(id)?.run(editor)
-  }
+    const storage = (editor.storage as unknown as { paper?: { scale: number } }).paper
+    if (storage) storage.scale = scale
+  }, [editor, scale])
 
   // Fit the page to the available width; follow the page's height as the document grows
   useEffect(() => {
     const element = canvas.current
-    const box = pageBox.current
-    if (!element || !box) return
+    const sheet = pageBox.current
+    if (!element || !sheet) return
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
         if (entry.target === element) setCanvasWidth(entry.contentRect.width)
@@ -343,7 +365,7 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
       }
     })
     observer.observe(element)
-    observer.observe(box)
+    observer.observe(sheet)
     return () => observer.disconnect()
   }, [])
 
@@ -359,22 +381,30 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
       const match = /(?:^|\s)\/([a-z]*)$/i.exec(before)
       if (!match) return setSlash(null)
       const coords = editor.view.coordsAtPos($from.pos)
-      const box = frame.getBoundingClientRect()
+      const frameRect = frame.getBoundingClientRect()
       const query = match[1]
       setSlash((current) => ({
         query,
         from: $from.pos - query.length - 1,
         to: $from.pos,
-        left: coords.left - box.left + frame.scrollLeft,
-        top: coords.bottom - box.top + frame.scrollTop + 4,
+        left: coords.left - frameRect.left + frame.scrollLeft,
+        top: coords.bottom - frameRect.top + frame.scrollTop + 4,
         index: current && current.query === query ? current.index : 0,
       }))
     }
+    // Clicking into the text leaves a selected free field
+    const leaveFloating = () => {
+      if (editor.isFocused) setSelectedFloating(null)
+    }
     editor.on('update', check)
     editor.on('selectionUpdate', check)
+    editor.on('selectionUpdate', leaveFloating)
+    editor.on('focus', leaveFloating)
     return () => {
       editor.off('update', check)
       editor.off('selectionUpdate', check)
+      editor.off('selectionUpdate', leaveFloating)
+      editor.off('focus', leaveFloating)
     }
   }, [editor])
 
@@ -396,59 +426,86 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
       if (!current) return null
       const { selection } = current.state
       const node = selection instanceof NodeSelection ? selection.node : null
+      const floating = (Array.isArray(current.state.doc.attrs.floating) ? current.state.doc.attrs.floating : []) as FloatingItem[]
       const outline: OutlineItem[] = []
-      current.state.doc.descendants((child, pos) => {
-        const name = child.type.name
-        if (!KEYED_NODES.has(name) && name !== 'token' && name !== 'controlNo') return
-        outline.push({
-          pos,
-          name,
-          label: name === 'token' ? PREFILL_LABELS[child.attrs.binding as PrefillBinding] ?? 'Merge field' : name === 'controlNo' ? 'Control number' : String(child.attrs.label || 'Field'),
-          detail: name === 'field' ? INLINE_FIELD_LABELS[child.attrs.kind as InlineFieldKind] ?? 'Field' : OUTLINE_DETAIL[name] ?? name,
-          required: child.attrs.required === true,
-          staff: child.attrs.filledBy === 'staff',
-        })
+      const floatingByAnchor = new Map<string, FloatingItem[]>()
+      for (const item of floating) floatingByAnchor.set(item.anchor, [...(floatingByAnchor.get(item.anchor) ?? []), item])
+      // In-text and block fields in reading order, each block's free fields after it
+      current.state.doc.forEach((block, offset) => {
+        const visit = (child: typeof block, pos: number) => {
+          const name = child.type.name
+          if (!KEYED_NODES.has(name) && name !== 'token' && name !== 'controlNo') return
+          outline.push({
+            id: `n${pos}`,
+            pos,
+            floating: null,
+            name,
+            label: name === 'token' ? PREFILL_LABELS[child.attrs.binding as PrefillBinding] ?? 'Merge field' : name === 'controlNo' ? 'Control number' : String(child.attrs.label || 'Field'),
+            detail: name === 'field' ? INLINE_FIELD_LABELS[child.attrs.kind as InlineFieldKind] ?? 'Field' : OUTLINE_DETAIL[name] ?? name,
+            required: child.attrs.required === true,
+            staff: child.attrs.filledBy === 'staff',
+          })
+        }
+        visit(block, offset)
+        block.descendants((child, pos) => visit(child, offset + 1 + pos))
+        const items = typeof block.attrs.id === 'string' ? floatingByAnchor.get(block.attrs.id) ?? [] : []
+        for (const item of [...items].sort((a, b) => a.y - b.y || a.x - b.x)) {
+          outline.push({
+            id: `f${String(item.attrs.key)}`,
+            pos: null,
+            floating: String(item.attrs.key),
+            name: 'floating',
+            label: String(item.attrs.label || FLOATING_LABELS[item.kind]),
+            detail: `${FLOATING_LABELS[item.kind]} · free`,
+            required: item.attrs.required === true,
+            staff: item.attrs.filledBy === 'staff',
+          })
+        }
       })
       return {
         selected: node && SELECTABLE.has(node.type.name) ? { name: node.type.name, attrs: { ...node.attrs }, pos: selection.from } : null,
         outline,
-        inTable: current.isActive('table'),
-        active: {
-          bold: current.isActive('bold'),
-          italic: current.isActive('italic'),
-          underline: current.isActive('underline'),
-          h1: current.isActive('heading', { level: 1 }),
-          h2: current.isActive('heading', { level: 2 }),
-          h3: current.isActive('heading', { level: 3 }),
-          bullets: current.isActive('bulletList'),
-          numbers: current.isActive('orderedList'),
-          center: current.isActive({ textAlign: 'center' }),
-          right: current.isActive({ textAlign: 'right' }),
-        },
-        canUndo: current.can().undo(),
-        canRedo: current.can().redo(),
+        floating,
+        layout: (current.state.doc.attrs.layout ?? null) as DocumentLayout | null,
+        toolbar: toolbarState(current),
       }
     },
   })
 
+  const layout = view?.layout ?? LEGACY_LAYOUT
+  const legacy = !view?.layout
+  const floating = useMemo(() => view?.floating ?? [], [view?.floating])
+  const floatingItem = selectedFloating ? floating.find((item) => String(item.attrs.key) === selectedFloating) ?? null : null
+
   // Selecting a field opens its properties; leaving it goes back to the palette
   const selectedPos = view?.selected?.pos ?? null
+  const selectionKey = selectedPos !== null ? `n${selectedPos}` : selectedFloating ? `f${selectedFloating}` : null
   useEffect(() => {
-    if (selectedPos !== null) setTab('properties')
+    if (selectionKey !== null) setTab('properties')
     else setTab((current) => (current === 'properties' ? lastPaletteTab.current : current))
-  }, [selectedPos])
+  }, [selectionKey])
+
+  // A free field that was removed (undo, delete) is no longer selected
+  useEffect(() => {
+    if (selectedFloating && !floatingItem) setSelectedFloating(null)
+  }, [floatingItem, selectedFloating])
 
   /** Fields other than the selected one, for "required only when …". */
   const targets = useMemo<ConditionTarget[]>(() => {
-    if (!editor || selectedPos === null) return []
+    if (!editor || selectionKey === null) return []
     const list: ConditionTarget[] = []
     editor.state.doc.descendants((node) => {
       if (!KEYED_NODES.has(node.type.name) || node.type.name === 'signatureBlock' || node.type.name === 'repeatingTable') return
       const kind = node.attrs.kind === 'yes_no' ? 'yes_no' : node.attrs.kind === 'select' ? 'select' : 'other'
       list.push({ key: String(node.attrs.key), label: String(node.attrs.label || node.attrs.key), kind, options: Array.isArray(node.attrs.options) ? node.attrs.options : [] })
     })
+    for (const item of floating) {
+      if (item.kind === 'signature') continue
+      const kind = item.kind === 'yes_no' ? 'yes_no' : item.kind === 'select' ? 'select' : 'other'
+      list.push({ key: String(item.attrs.key), label: String(item.attrs.label || item.attrs.key), kind, options: Array.isArray(item.attrs.options) ? (item.attrs.options as string[]) : [] })
+    }
     return list
-  }, [editor, selectedPos])
+  }, [editor, floating, selectionKey])
 
   function updateSelected(patch: Record<string, unknown>) {
     if (!editor || !view?.selected) return
@@ -465,9 +522,118 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
     editor.chain().focus().deleteSelection().run()
   }
 
+  const setFloating = useCallback(
+    (next: FloatingItem[]) => {
+      if (!editor) return
+      editor.view.dispatch(editor.state.tr.setDocAttribute('floating', next))
+    },
+    [editor]
+  )
+
+  function updateFloating(patch: Record<string, unknown>) {
+    if (!editor || !floatingItem) return
+    const { kind, ...attrs } = patch
+    const items = (editor.state.doc.attrs.floating ?? []) as FloatingItem[]
+    setFloating(
+      items.map((item) => {
+        if (String(item.attrs.key) !== selectedFloating) return item
+        const nextKind = typeof kind === 'string' ? (kind as FloatingKind) : item.kind
+        // A box keeps its size, except to and from the small square of a checkbox
+        const resize = nextKind !== item.kind && (nextKind === 'checkbox' || item.kind === 'checkbox') ? { w: sizeOf(nextKind).w, h: sizeOf(nextKind).h } : {}
+        return { ...item, ...resize, kind: nextKind, attrs: { ...item.attrs, ...attrs } }
+      })
+    )
+  }
+
+  function deleteFloating() {
+    if (!editor || !selectedFloating) return
+    setFloating(((editor.state.doc.attrs.floating ?? []) as FloatingItem[]).filter((item) => String(item.attrs.key) !== selectedFloating))
+    setSelectedFloating(null)
+    editor.commands.focus()
+  }
+
+  /** A free field back into the text: at the end of its block (a checkbox, signature or long text as a block after it). */
+  function floatToText() {
+    if (!editor || !floatingItem) return
+    const { state } = editor
+    let found: { node: typeof state.doc; offset: number } | null = null
+    for (let index = 0, offset = 0; index < state.doc.childCount; index++) {
+      const node = state.doc.child(index)
+      if (node.attrs.id === floatingItem.anchor) found = { node, offset }
+      offset += node.nodeSize
+    }
+    if (!found) return
+    const { kind, attrs, h } = floatingItem
+    const common = { key: attrs.key, label: attrs.label, required: attrs.required === true, filledBy: attrs.filledBy ?? 'tenant', help: attrs.help ?? null, requiredIf: attrs.requiredIf ?? null }
+    const tr = state.tr.setDocAttribute(
+      'floating',
+      ((state.doc.attrs.floating ?? []) as FloatingItem[]).filter((item) => String(item.attrs.key) !== selectedFloating)
+    )
+    const after = found.offset + found.node.nodeSize
+    const schema = state.schema
+    let selectAt: number
+    if ((INLINE_FIELD_KINDS as readonly string[]).includes(kind)) {
+      const field = schema.nodes.field.create({
+        ...common,
+        kind,
+        prefill: attrs.prefill ?? null,
+        format: attrs.format ?? null,
+        options: attrs.options ?? null,
+        min: attrs.min ?? null,
+        max: attrs.max ?? null,
+        integer: attrs.integer === true,
+      })
+      if (found.node.type.name === 'paragraph' || found.node.type.name === 'heading') {
+        selectAt = after - 1
+        tr.insert(selectAt, field)
+      } else {
+        tr.insert(after, schema.nodes.paragraph.create(null, field))
+        selectAt = after + 1
+      }
+    } else {
+      const block =
+        kind === 'checkbox'
+          ? schema.nodes.acknowledgement.create({ ...common, statement: attrs.statement || attrs.label })
+          : kind === 'signature'
+            ? schema.nodes.signatureBlock.create({ ...common, withName: false, withDate: false })
+            : schema.nodes.longText.create({ ...common, prefill: attrs.prefill ?? null, lines: Math.min(12, Math.max(2, Math.round(h / 16))) })
+      tr.insert(after, block)
+      selectAt = after
+    }
+    tr.setSelection(NodeSelection.create(tr.doc, selectAt))
+    editor.view.dispatch(tr.scrollIntoView())
+    setSelectedFloating(null)
+    editor.commands.focus()
+  }
+
+  /** A field in the text lifted off its line and placed freely where it was. */
+  function textToFloat() {
+    if (!editor || !view?.selected || view.selected.name !== 'field') return
+    const { pos } = view.selected
+    const node = editor.state.doc.nodeAt(pos)
+    const dom = editor.view.nodeDOM(pos)
+    if (!node || !(dom instanceof HTMLElement)) return
+    const rect = dom.getBoundingClientRect()
+    const { kind, size: _size, ...attrs } = node.attrs
+    editor.view.dispatch(editor.state.tr.delete(pos, pos + node.nodeSize))
+    const key = layerRef.current?.place(kind as FloatingKind, rect.left + 1, rect.top, attrs)
+    if (key) setSelectedFloating(key)
+  }
+
+  const setLayout = useCallback(
+    (patch: Partial<DocumentLayout>) => {
+      if (!editor) return
+      const current = ((editor.state.doc.attrs.layout ?? null) as DocumentLayout | null) ?? LEGACY_LAYOUT
+      const next: DocumentLayout = { ...current, ...patch, margins: { ...(patch.margins ?? current.margins) } }
+      editor.view.dispatch(editor.state.tr.setDocAttribute('layout', next))
+    },
+    [editor]
+  )
+
   const selectAt = useCallback(
     (pos: number) => {
       if (!editor) return
+      setSelectedFloating(null)
       editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)))
       const dom = editor.view.nodeDOM(pos)
       if (dom instanceof HTMLElement) dom.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -485,6 +651,25 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
     if (url) insertAndSelect(editor, { type: 'image', attrs: { src: url, alt: file.name.replace(/\.[^.]+$/, '') } })
   }
 
+  /** A palette item dropped on the page: fields float where dropped (in a table cell they go in its text). */
+  function onPageDrop(event: React.DragEvent) {
+    const id = event.dataTransfer.getData(DROP_TYPE)
+    if (!id || !editor || disabled) return
+    event.preventDefault()
+    const target = editor.view.posAtCoords({ left: event.clientX, top: event.clientY })
+    const item = id.startsWith('token:') ? null : ITEM_BY_ID.get(id)
+    if (item?.float && !(target && inTableCell(editor, target.pos))) {
+      layerRef.current?.place(item.float, event.clientX, event.clientY)
+      return
+    }
+    const { state } = editor
+    const pos = target ? target.pos : state.doc.content.size
+    editor.view.dispatch(state.tr.setSelection(Selection.near(state.doc.resolve(Math.min(pos, state.doc.content.size)))))
+    editor.commands.focus()
+    if (id.startsWith('token:')) insertToken(editor, id.slice(6) as PrefillBinding)
+    else item?.run(editor)
+  }
+
   function chooseTab(next: Tab) {
     if (next !== 'properties') lastPaletteTab.current = next
     setTab(next)
@@ -493,7 +678,9 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
   const off = disabled || !editor
   const fieldItems = INSERT_ITEMS.filter((item) => item.group === 'Fields' && item.id !== 'token')
   const required = view?.outline.filter((item) => item.required).length ?? 0
-  const zoomIndex = ZOOMS.indexOf(zoom === 'fit' ? (ZOOMS.reduce((best, value) => (Math.abs(value - scale) < Math.abs(best - scale) ? value : best), 1 as (typeof ZOOMS)[number])) : zoom)
+  const zoomIndex = ZOOMS.indexOf(zoom === 'fit' ? ZOOMS.reduce((best, value) => (Math.abs(value - scale) < Math.abs(best - scale) ? value : best), 1 as (typeof ZOOMS)[number]) : zoom)
+  const margins = layout.margins
+  const lineValues = { page: 1, pages: '…', form: formName, controlNo: '0000' }
 
   return (
     <div className="flex h-full min-h-0">
@@ -507,30 +694,38 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
         </div>
         <ol className="min-h-0 flex-1 overflow-y-auto p-2">
           {view?.outline.length ? (
-            view.outline.map((item) => (
-              <li key={item.pos}>
-                <button
-                  type="button"
-                  onClick={() => selectAt(item.pos)}
-                  className={cn('flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-gray-50', view.selected?.pos === item.pos && 'bg-green-50 text-green-800 hover:bg-green-50')}
-                >
-                  <span
-                    className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', item.name === 'token' ? 'bg-violet-400' : item.name === 'controlNo' ? 'bg-red-400' : item.staff ? 'bg-sky-400' : 'bg-green-500')}
-                    aria-hidden="true"
-                  />
-                  <span className="min-w-0">
-                    <span className="block truncate font-medium">
-                      {item.label}
-                      {item.required && <span className="ml-0.5 text-red-600">*</span>}
+            view.outline.map((item) => {
+              const active = item.floating ? selectedFloating === item.floating : view.selected?.pos === item.pos
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (item.floating) {
+                        setSelectedFloating(item.floating)
+                        layerRef.current?.reveal(item.floating)
+                      } else if (item.pos !== null) selectAt(item.pos)
+                    }}
+                    className={cn('flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-gray-50', active && 'bg-green-50 text-green-800 hover:bg-green-50')}
+                  >
+                    <span
+                      className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', item.name === 'token' ? 'bg-violet-400' : item.name === 'controlNo' ? 'bg-red-400' : item.staff ? 'bg-sky-400' : 'bg-green-500')}
+                      aria-hidden="true"
+                    />
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium">
+                        {item.label}
+                        {item.required && <span className="ml-0.5 text-red-600">*</span>}
+                      </span>
+                      <span className="block text-xs text-gray-400">
+                        {item.detail}
+                        {item.staff ? ' · property' : ''}
+                      </span>
                     </span>
-                    <span className="block text-xs text-gray-400">
-                      {item.detail}
-                      {item.staff ? ' · property' : ''}
-                    </span>
-                  </span>
-                </button>
-              </li>
-            ))
+                  </button>
+                </li>
+              )
+            })
           ) : (
             <li className="px-2 py-6 text-center text-xs text-gray-400">Fields you add appear here.</li>
           )}
@@ -544,104 +739,72 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
 
       {/* Page */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex flex-wrap items-center gap-0.5 border-b border-gray-200 bg-white px-3 py-1.5" role="toolbar" aria-label="Formatting">
-          {editor && view ? (
-            <>
-              <ToolbarButton label="Title" active={view.active.h1} disabled={off} onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}>
-                <Heading1 className="h-4 w-4" />
-              </ToolbarButton>
-              <ToolbarButton label="Heading" active={view.active.h2} disabled={off} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>
-                <Heading2 className="h-4 w-4" />
-              </ToolbarButton>
-              <ToolbarButton label="Subheading" active={view.active.h3} disabled={off} onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}>
-                <Heading3 className="h-4 w-4" />
-              </ToolbarButton>
-              <Divider />
-              <ToolbarButton label="Bold" active={view.active.bold} disabled={off} onClick={() => editor.chain().focus().toggleBold().run()}>
-                <Bold className="h-4 w-4" />
-              </ToolbarButton>
-              <ToolbarButton label="Italic" active={view.active.italic} disabled={off} onClick={() => editor.chain().focus().toggleItalic().run()}>
-                <Italic className="h-4 w-4" />
-              </ToolbarButton>
-              <ToolbarButton label="Underline" active={view.active.underline} disabled={off} onClick={() => editor.chain().focus().toggleUnderline().run()}>
-                <Underline className="h-4 w-4" />
-              </ToolbarButton>
-              <Divider />
-              <ToolbarButton label="Align left" active={!view.active.center && !view.active.right} disabled={off} onClick={() => editor.chain().focus().setTextAlign('left').run()}>
-                <AlignLeft className="h-4 w-4" />
-              </ToolbarButton>
-              <ToolbarButton label="Center" active={view.active.center} disabled={off} onClick={() => editor.chain().focus().setTextAlign('center').run()}>
-                <AlignCenter className="h-4 w-4" />
-              </ToolbarButton>
-              <ToolbarButton label="Align right" active={view.active.right} disabled={off} onClick={() => editor.chain().focus().setTextAlign('right').run()}>
-                <AlignRight className="h-4 w-4" />
-              </ToolbarButton>
-              <Divider />
-              <ToolbarButton label="Bulleted list" active={view.active.bullets} disabled={off} onClick={() => editor.chain().focus().toggleBulletList().run()}>
-                <List className="h-4 w-4" />
-              </ToolbarButton>
-              <ToolbarButton label="Numbered list" active={view.active.numbers} disabled={off} onClick={() => editor.chain().focus().toggleOrderedList().run()}>
-                <ListOrdered className="h-4 w-4" />
-              </ToolbarButton>
-              <ToolbarButton label="Table" disabled={off} onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>
-                <Table2 className="h-4 w-4" />
-              </ToolbarButton>
-              {onUploadImage && (
-                <ToolbarButton label={uploading ? 'Uploading image…' : 'Image'} disabled={off || uploading} onClick={() => fileInput.current?.click()}>
-                  <ImagePlus className="h-4 w-4" />
-                </ToolbarButton>
-              )}
-              <Divider />
-              <ToolbarButton label="Undo" disabled={off || !view.canUndo} onClick={() => editor.chain().focus().undo().run()}>
-                <Undo2 className="h-4 w-4" />
-              </ToolbarButton>
-              <ToolbarButton label="Redo" disabled={off || !view.canRedo} onClick={() => editor.chain().focus().redo().run()}>
-                <Redo2 className="h-4 w-4" />
-              </ToolbarButton>
-            </>
-          ) : (
-            <div className="h-7" aria-hidden="true" />
-          )}
-        </div>
-        {editor && view?.inTable && (
-          <div className="flex flex-wrap items-center gap-1 border-b border-gray-200 bg-white px-3 py-1 text-xs" role="toolbar" aria-label="Table">
-            <span className="mr-1 font-medium text-gray-500">Table:</span>
-            {(
-              [
-                ['Row above', () => editor.chain().focus().addRowBefore().run()],
-                ['Row below', () => editor.chain().focus().addRowAfter().run()],
-                ['Column left', () => editor.chain().focus().addColumnBefore().run()],
-                ['Column right', () => editor.chain().focus().addColumnAfter().run()],
-                ['Header row', () => editor.chain().focus().toggleHeaderRow().run()],
-                ['Delete row', () => editor.chain().focus().deleteRow().run()],
-                ['Delete column', () => editor.chain().focus().deleteColumn().run()],
-                ['Delete table', () => editor.chain().focus().deleteTable().run()],
-              ] as Array<[string, () => void]>
-            ).map(([label, run]) => (
-              <button
-                key={label}
-                type="button"
-                className={cn('rounded px-2 py-1 hover:bg-gray-100', label.startsWith('Delete') ? 'text-red-600' : 'text-gray-700')}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={run}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+        {editor && view ? (
+          <DocumentToolbar
+            editor={editor}
+            state={view.toolbar}
+            layout={layout}
+            disabled={off}
+            uploading={uploading}
+            onImage={onUploadImage ? () => fileInput.current?.click() : undefined}
+            trailing={<PageSetupMenu page={page} onPageChange={onPageChange} layout={layout} legacy={legacy} onLayoutChange={setLayout} disabled={off} />}
+          />
+        ) : (
+          <div className="h-11 border-b border-gray-200 bg-white" aria-hidden="true" />
         )}
+        {editor && view?.toolbar.inTable && <TableToolbar editor={editor} state={view.toolbar} disabled={off} />}
 
         <div ref={canvas} className="doc-editor relative min-h-0 flex-1 overflow-auto bg-gray-100">
-          <div className="flex min-h-full justify-center px-8 py-8">
+          <div className="flex min-h-full justify-center px-10 py-8">
             {/* The page is laid out at its printed size and scaled; the frame takes the scaled size (measured) */}
-            <div style={{ width: pageWidth * scale, height: Math.max(pageHeight, pageBoxHeight) * scale }} className="shrink-0 overflow-hidden rounded-sm bg-white shadow-md ring-1 ring-gray-200">
-              <div ref={pageBox} className="origin-top-left" style={{ width: pageWidth, minHeight: pageHeight, transform: `scale(${scale})` }}>
-                <div className="opacity-80">
-                  <PageLetterhead letterhead={letterhead} serial={page.serial} />
-                </div>
-                <div className="px-14 pb-16 pt-6">
+            <div style={{ width: pageWidth * scale, height: Math.max(pageHeight, pageBoxHeight) * scale }} className="shrink-0">
+              <div
+                ref={pageBox}
+                className="doc-paper relative origin-top-left bg-white shadow-md ring-1 ring-gray-200"
+                style={{
+                  width: pageWidth,
+                  minHeight: pageHeight,
+                  transform: `scale(${scale})`,
+                  padding: `${pt(margins.top)} ${pt(margins.right)} ${pt(margins.bottom)} ${pt(margins.left)}`,
+                  ...(paperVars(layout) as React.CSSProperties),
+                }}
+              >
+                {hasHeaderText(layout.header) && (
+                  <HeaderFooterLine line={layout.header} values={lineValues} className="absolute" style={{ top: pt(headerTop(margins)), left: pt(margins.left), right: pt(margins.right) }} />
+                )}
+                <div
+                  ref={setBox}
+                  className="relative"
+                  onDragOver={(event) => {
+                    if (event.dataTransfer.types.includes(DROP_TYPE)) {
+                      event.preventDefault()
+                      event.dataTransfer.dropEffect = 'copy'
+                    }
+                  }}
+                  onDrop={onPageDrop}
+                >
+                  <div className="opacity-80">
+                    <PageLetterhead letterhead={letterhead} serial={page.serial} />
+                  </div>
                   <EditorContent editor={editor} />
+                  {editor && view && (
+                    <FloatingLayer
+                      ref={layerRef}
+                      editor={editor}
+                      box={box}
+                      scale={scale}
+                      layout={layout}
+                      pageHeight={paper.height}
+                      items={floating}
+                      selected={selectedFloating}
+                      onSelect={setSelectedFloating}
+                      disabled={off}
+                    />
+                  )}
                 </div>
+                {hasHeaderText(layout.footer) && (
+                  <HeaderFooterLine line={layout.footer} values={lineValues} className="absolute" style={{ bottom: pt(footerBottom(margins)), left: pt(margins.left), right: pt(margins.right) }} />
+                )}
               </div>
             </div>
           </div>
@@ -669,7 +832,7 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
         </div>
 
         <div className="flex items-center justify-between gap-3 border-t border-gray-200 bg-white px-3 py-1.5 text-xs text-gray-500">
-          <span className="truncate">Type / to insert. Drag fields from the panel onto the page. Click a field to change it.</span>
+          <span className="truncate">Type / to insert. Drag fields onto the page to place them anywhere. Drag the ⋮⋮ handle beside a block to move it.</span>
           <div className="flex shrink-0 items-center gap-1" role="group" aria-label="Zoom">
             <button type="button" className="rounded p-1 hover:bg-gray-100 disabled:opacity-40" aria-label="Zoom out" disabled={zoomIndex <= 0 && zoom !== 'fit'} onClick={() => setZoom(ZOOMS[Math.max(0, zoomIndex - 1)])}>
               <ZoomOut className="h-4 w-4" />
@@ -713,10 +876,11 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
           {tab === 'fields' && (
             <div className="space-y-5">
               <section>
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Fillable fields</h3>
+                <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-500">Fillable fields</h3>
+                <p className="mb-2 text-xs text-gray-400">Drag onto the page to place anywhere (<Move className="inline h-3 w-3" aria-label="free" />), or click to put in the text at the cursor.</p>
                 <div className="space-y-1.5">
                   {fieldItems.map((item) => (
-                    <PaletteButton key={item.id} id={item.id} label={item.label} icon={item.icon} hint={item.hint} disabled={off} onInsert={() => editor && item.run(editor)} />
+                    <PaletteButton key={item.id} id={item.id} label={item.label} icon={item.icon} hint={item.hint} free={Boolean(item.float)} disabled={off} onInsert={() => editor && item.run(editor)} />
                   ))}
                 </div>
               </section>
@@ -725,7 +889,7 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
                 <p className="mb-2 text-xs text-gray-400">Filled in automatically from the company profile, the person filling in or the work order.</p>
                 <div className="space-y-1.5">
                   {PREFILL_BINDINGS.map((binding) => (
-                    <PaletteButton key={binding} id={`token:${binding}`} label={PREFILL_LABELS[binding]} icon={Braces} disabled={off} onInsert={() => editor && insertToken(editor, binding)} />
+                    <PaletteButton key={binding} id={`token:${binding}`} label={PREFILL_LABELS[binding]} icon={Braces} hint="In text" disabled={off} onInsert={() => editor && insertToken(editor, binding)} />
                   ))}
                 </div>
               </section>
@@ -756,13 +920,26 @@ export default function DocumentEditor({ value, onChange, onUploadImage, disable
             </div>
           )}
           {tab === 'properties' &&
-            (editor && view?.selected ? (
+            (editor && floatingItem ? (
+              <FieldProperties
+                selected={{ name: 'floating', attrs: { ...floatingItem.attrs, kind: floatingItem.kind } }}
+                targets={targets}
+                onChange={updateFloating}
+                onDelete={deleteFloating}
+                onClose={() => {
+                  setSelectedFloating(null)
+                  editor.commands.focus()
+                }}
+                onConvert={floatToText}
+              />
+            ) : editor && view?.selected ? (
               <FieldProperties
                 selected={view.selected as SelectedNode}
                 targets={targets}
                 onChange={updateSelected}
                 onDelete={deleteSelected}
                 onClose={() => editor.chain().focus().setTextSelection(view.selected!.pos).run()}
+                onConvert={view.selected.name === 'field' ? textToFloat : undefined}
               />
             ) : (
               <div className="py-10 text-center text-sm text-gray-400">
